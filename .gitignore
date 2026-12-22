@@ -19,3 +19,6 @@ gha-creds-*.json
 #ide
 .DS_Store
 .vscode
+
+#Logs
+*.log
