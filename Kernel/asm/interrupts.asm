@@ -8,8 +8,8 @@ GLOBAL load_idt_asm
 GLOBAL _irq00Handler
 GLOBAL _irq01Handler
 GLOBAL _irq128Handler
-GLOBAL _exception0Handler
-GLOBAL _exception6Handler
+GLOBAL exceptionStubs
+GLOBAL readCR2
 GLOBAL pressed_key
 GLOBAL regsArray
 GLOBAL kbd_scancode_read
@@ -60,60 +60,17 @@ SECTION .text
 	pop rax
 %endmacro
 
-%macro exceptionHandler 1
-	pushState
-
-	; Guardar snapshot de registros en una excepcion
-	; Layout tras pushState: [r15..rax] luego frame de hardware (RIP,CS,RFLAGS)
-	mov     rax, [rsp + 14*8]   ; RAX original
-	mov     [regsArray + 0*8], rax
-	mov     rax, [rsp + 13*8]   ; RBX
-	mov     [regsArray + 1*8], rax
-	mov     rax, [rsp + 12*8]   ; RCX
-	mov     [regsArray + 2*8], rax
-	mov     rax, [rsp + 11*8]   ; RDX
-	mov     [regsArray + 3*8], rax
-	mov     rax, [rsp + 10*8]   ; RBP
-	mov     [regsArray + 4*8], rax
-	mov     rax, [rsp + 9*8]    ; RDI
-	mov     [regsArray + 5*8], rax
-	mov     rax, [rsp + 8*8]    ; RSI
-	mov     [regsArray + 6*8], rax
-	mov     rax, [rsp + 7*8]    ; R8
-	mov     [regsArray + 7*8], rax
-	mov     rax, [rsp + 6*8]    ; R9
-	mov     [regsArray + 8*8], rax
-	mov     rax, [rsp + 5*8]    ; R10
-	mov     [regsArray + 9*8], rax
-	mov     rax, [rsp + 4*8]    ; R11
-	mov     [regsArray + 10*8], rax
-	mov     rax, [rsp + 3*8]    ; R12
-	mov     [regsArray + 11*8], rax
-	mov     rax, [rsp + 2*8]    ; R13
-	mov     [regsArray + 12*8], rax
-	mov     rax, [rsp + 1*8]    ; R14
-	mov     [regsArray + 13*8], rax
-	mov     rax, [rsp + 0*8]    ; R15
-	mov     [regsArray + 14*8], rax
-
-	; Frame de hardware (ring 0: solo RIP, CS, RFLAGS)
-	mov     rax, [rsp + 15*8]   ; RIP
-	mov     [regsArray + 15*8], rax
-	mov     rax, [rsp + 16*8]   ; CS
-	mov     [regsArray + 16*8], rax
-	mov     rax, [rsp + 17*8]   ; RFLAGS
-	mov     [regsArray + 17*8], rax
-	; Los slots 18 y 19 (RSP/SS) no aplican en ring 0, quedan en 0
-	mov     qword [regsArray + 18*8], 0
-	mov     qword [regsArray + 19*8], 0
-
-	mov rdi, %1
-	mov rsi, rsp
-	call exceptionDispatcher    ; retorna el RSP con el que seguir
-	mov rsp, rax
-
-	popState
-	iretq
+; Entrada de cada excepcion de la CPU (vectores 0 a 31). Algunas pushean un codigo de
+; error y otras no: se completa con 0 para que el stack quede siempre igual.
+%macro exceptionStub 1
+exceptionStub %+ %1:
+%if %1 == 8 || (%1 >= 10 && %1 <= 14) || %1 == 17 || %1 == 21 || %1 == 29 || %1 == 30
+	; la CPU ya pusheo el codigo de error
+%else
+	push 0
+%endif
+	push %1
+	jmp exceptionCommon
 %endmacro
 
 _hlt:
@@ -237,13 +194,45 @@ _irq01Handler:
 	popState
 	iretq
 
-;Zero Division Exception
-_exception0Handler:
-	exceptionHandler 0
+; ─── Excepciones de la CPU ───────────────────────────────────────────────────
+%assign vec 0
+%rep 32
+	exceptionStub vec
+%assign vec vec+1
+%endrep
 
-;Invalid Opcode Exception
-_exception6Handler:
-	exceptionHandler 6
+; Layout tras pushState: [r15..rax] | vector | codigo de error | RIP, CS, RFLAGS
+exceptionCommon:
+	pushState
+
+	; Guardar snapshot de registros: RAX..R15 (pusheados en ese orden)
+%assign reg 0
+%rep 15
+	mov     rax, [rsp + (14-reg)*8]
+	mov     [regsArray + reg*8], rax
+%assign reg reg+1
+%endrep
+	mov     rax, [rsp + 17*8]   ; RIP
+	mov     [regsArray + 15*8], rax
+	mov     rax, [rsp + 18*8]   ; CS
+	mov     [regsArray + 16*8], rax
+	mov     rax, [rsp + 19*8]   ; RFLAGS
+	mov     [regsArray + 17*8], rax
+	mov     qword [regsArray + 18*8], 0
+	mov     qword [regsArray + 19*8], 0
+
+	mov     rdi, [rsp + 15*8]   ; vector
+	mov     rsi, rsp
+	call    exceptionDispatcher ; retorna el RSP con el que seguir (otro proceso o frame nuevo)
+	mov     rsp, rax
+
+	popState
+	iretq
+
+; Direccion que provoco el ultimo page fault
+readCR2:
+	mov     rax, cr2
+	ret
 
 ; ─── Syscall gate (int 0x80) ──────────────────────────────────────────────────
 ; El retorno de la syscall se escribe en el slot RAX del stack (rsp+14*8)
@@ -253,7 +242,7 @@ _irq128Handler:
 	pushState
 
 	cmp rax, 41                 ; CANT_SYS = 41 (índices 0..40 válidos)
-	jge .invalid_syscall
+	jae .invalid_syscall        ; sin signo: un numero negativo tambien es invalido
 
 	call [syscalls + rax * 8]
 	mov [rsp + 14*8], rax       ; guardar retorno en el slot RAX del stack
@@ -298,6 +287,15 @@ kbd_scancode_read:
 	mov byte [pressed_key], 0
 	pop rbp
 	ret
+
+SECTION .rodata
+; Tabla con la entrada de cada excepcion, para armar la IDT
+exceptionStubs:
+%assign vec 0
+%rep 32
+	dq exceptionStub %+ vec
+%assign vec vec+1
+%endrep
 
 SECTION .bss
 	regsArray resq 20

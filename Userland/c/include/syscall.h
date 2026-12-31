@@ -12,6 +12,10 @@
 
 int64_t my_getpid(void);
 int64_t my_create_process(char *name, uint64_t argc, char *argv[]);
+/* Flags de my_create_process_fg: deben coincidir con los de Kernel/include/process.h */
+#define PROC_FOREGROUND 1
+#define PROC_PAUSED     2
+#define PROC_NEW_GROUP  4
 int64_t my_create_process_fg(char *name, uint64_t argc, char *argv[], uint8_t fg);
 int64_t my_nice(uint64_t pid, uint64_t newPrio);
 int64_t my_kill(uint64_t pid);

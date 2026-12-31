@@ -177,8 +177,19 @@ void process_init(void){
     current_process = NULL;
 }
 
-/* Mata el proceso foreground con PID mas alto (el mas reciente),
-   pero solo si hay mas de uno. Asi no se mata a la shell sola. */
+/* Mata a todos los procesos de un grupo. */
+static void kill_group(uint64_t group){
+    for(int i = 0; i < MAX_PROCESSES; i++){
+        PCB *p = &process_table[i];
+        if(p->state != PROCESS_FREE && p->state != PROCESS_ZOMBIE && p->group == group){
+            process_kill(p->pid);
+        }
+    }
+}
+
+/* Mata el comando en primer plano: el proceso foreground con PID mas alto (el mas
+   reciente), el otro lado del pipe si lo hay, y los procesos que hayan creado.
+   Solo si hay mas de uno en foreground, asi no se mata a la shell sola. */
 void process_kill_foreground(void){
     int target_idx = -1;
     uint64_t target_pid = 0;
@@ -195,8 +206,18 @@ void process_kill_foreground(void){
         }
     }
 
-    if(target_idx >= 0 && fg_count > 1){
-        process_kill(target_pid);
+    if(target_idx < 0 || fg_count <= 1){
+        return;
+    }
+
+    /* Los dos lados de un pipe son hijos foreground de la misma shell, cada uno con
+       su grupo. Se busca de nuevo en cada vuelta porque matar libera entradas. */
+    uint64_t parent = process_table[target_idx].parent_pid;
+    for(int i = 0; i < MAX_PROCESSES; i++){
+        PCB *p = &process_table[i];
+        if(p->state != PROCESS_FREE && p->state != PROCESS_ZOMBIE && p->foreground && p->parent_pid == parent){
+            kill_group(p->group);
+        }
     }
 }
 
@@ -227,7 +248,7 @@ PCB* process_get(uint64_t pid){
 }
 
 /* Crea un nuevo proceso. */
-int process_create(const char *name, ProcessEntry entry, int argc, char **argv, uint8_t fg){
+int process_create(const char *name, ProcessEntry entry, int argc, char **argv, uint8_t flags){
 
     /* Buscar slot libre. */ 
     int slot = -1;
@@ -293,14 +314,15 @@ int process_create(const char *name, ProcessEntry entry, int argc, char **argv, 
     p->priority = DEFAULT_PRIORITY;
     p->remaining_quanta = DEFAULT_PRIORITY;
     p->wait_ticks = 0;
-    p->paused = (fg & 2) ? 1 : 0;
+    p->paused = (flags & PROC_PAUSED) ? 1 : 0;
     p->state = p->paused ? PROCESS_BLOCKED : PROCESS_READY;
-    p->foreground = fg & 1; /* bit 0: primer plano; bit 1 (arriba): arranca pausado. */
+    p->foreground = (flags & PROC_FOREGROUND) ? 1 : 0;
     p->fd[0] = FD_STDIN;
     p->fd[1] = FD_STDOUT;
     fd_incref((uint64_t)p->fd[0]);
     fd_incref((uint64_t)p->fd[1]);
     p->parent_pid = ((current_process != NULL) ? (current_process->pid) : 0);
+    p->group = (current_process == NULL || (flags & PROC_NEW_GROUP)) ? p->pid : current_process->group;
     p->waiting_for = 0;     /* Indica si se esta esperando a otro proceso. Sirve para que el scheduler sepa cuando desbloquearlo. */
     p->argc = argc;         
     p->argv = argv_copy;    /* Memoria kernel (se libera en process_exit/kill) */
@@ -503,7 +525,8 @@ int process_nice(uint64_t pid, uint8_t new_priority){
     return 0;
 }
 
-/* Espera a que un proceso hijo termine. */
+/* Espera a que un proceso hijo termine. Retorna -1 si pid no es un hijo del que
+   llama: process_report_exit solo avisa al padre, asi que esperaria para siempre. */
 int process_waitpid(uint64_t pid){
     PCB* child = process_get(pid);
     if(child == NULL){
@@ -515,6 +538,10 @@ int process_waitpid(uint64_t pid){
                 return r->retval;
             }
         }
+        return -1;
+    }
+
+    if(current_process == NULL || child->parent_pid != current_process->pid){
         return -1;
     }
 
@@ -541,11 +568,9 @@ int process_waitpid(uint64_t pid){
         return retval;
     }
 
-    if(current_process != NULL){
-        /* Hijo todavia vivo: bloquear y esperar */
-        current_process->state = PROCESS_BLOCKED;
-        current_process->waiting_for = pid;
-    }
+    /* Hijo todavia vivo: bloquear y esperar */
+    current_process->state = PROCESS_BLOCKED;
+    current_process->waiting_for = pid;
 
     force_switch = 1;
     // El retval real lo escribe process_report_exit en rsp[14].

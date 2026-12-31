@@ -11,6 +11,11 @@
 #define MAX_PRIORITY 5
 #define DEFAULT_PRIORITY 3
 
+/* Flags de creacion (los usa tambien userland, ver syscall.h). */
+#define PROC_FOREGROUND 1       /* corre en primer plano */
+#define PROC_PAUSED     2       /* arranca pausado hasta un unblock */
+#define PROC_NEW_GROUP  4       /* encabeza un grupo; sin esto hereda el del padre */
+
 typedef enum {
     PROCESS_FREE = 0,
     PROCESS_READY = 1,
@@ -36,6 +41,7 @@ typedef struct PCB{
     uint8_t foreground;         /* Indica si el proceso es foreground (1) o background (0). */
     int fd[2];                  /* fd[0]=stdin, fd[1]=stdout */
     uint64_t parent_pid;        /* PID del proceso padre (0 si no tiene padre) */
+    uint64_t group;             /* Grupo: un comando de la shell y los procesos que creo. Ctrl+C mata el grupo. */
     uint64_t waiting_for;       /* PID esperado en waitpid (0 = no espera) */   
     int argc;                   /* Cantidad de argumentos (para pasar a la función entry) */
     char **argv;                /* Argumentos (para pasar a la función entry) */
@@ -55,7 +61,7 @@ typedef struct{
 } ProcessInfo;
 
 void process_init(void);
-int process_create(const char *name, ProcessEntry entry, int argc, char **argv, uint8_t fg);
+int process_create(const char *name, ProcessEntry entry, int argc, char **argv, uint8_t flags);
 void process_exit(int retval);
 PCB* process_get(uint64_t pid);
 PCB* process_current(void);

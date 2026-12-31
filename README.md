@@ -110,8 +110,8 @@ docker exec -it TP_SO_2 make -C /root clean
 
 | Atajo | Acción |
 |-------|--------|
-| `Ctrl + C` | Mata el proceso en **foreground** más reciente (el hijo, no la shell). |
-| `Ctrl + D` | Envia EOF (`0x04`) al stdin del proceso foreground. |
+| `Ctrl + C` | Mata el comando en **foreground**: ambos lados de un pipe y los procesos que haya creado. No mata la shell principal. |
+| `Ctrl + D` | Envia EOF (`0x04`) al stdin del proceso foreground. En una shell anidada sin texto escrito, la cierra. |
 | `F1` | Captura snapshot de registros (para luego visualizar con `registers`). |
 | `+` / `-` | Aumenta / disminuye tamaño de fuente durante la edicion de línea. |
 
@@ -168,7 +168,7 @@ ps                     # ver procesos activos
 kill <pid>             # matar el loop
 nice <pid> 5           # subir prioridad
 block <pid>            # bloquear/desbloquear
-sh                     # shell anidada; Ctrl+C vuelve a la anterior
+sh                     # shell anidada; Ctrl+C o Ctrl+D vuelven a la anterior
 ```
 
 #### Sincronización
