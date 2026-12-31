@@ -5,7 +5,6 @@
 #include <stdint.h>
 
 void writeBuff(unsigned char c);
-void clearBuff(void);
 void handlePressedKey(void);
 uint64_t copyRegistersBuffer(char * buff);
 uint8_t getFromBuffer(void);
@@ -26,6 +25,9 @@ void kbd_clear_waiting(struct PCB *p);
 // Obtiene/establece el modo de la terminal (TTY_RAW o TTY_COOKED)
 int tty_get_mode(void);
 void tty_set_mode(int mode);
+
+// Arma la linea cooked con las teclas que llegaron cuando nadie leia
+void tty_fill_line(void);
 
 /* Variables de estado cooked (visibles para fd_read) */
 extern int tty_mode;

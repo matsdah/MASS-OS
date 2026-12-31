@@ -25,9 +25,6 @@ int64_t my_sem_wait(char *name);
 int64_t my_sem_post(char *name);
 int64_t my_sem_close(char *name);
 
-int64_t my_pipe_open(char *name, int fds[2]);
-int64_t my_pipe_setup(uint64_t pid, uint64_t stdio_fd, uint64_t target);
-
 /* Syscall raw para escritura con color */
 uint64_t sys_write_color(uint64_t fd, const char *buf, uint64_t count, uint32_t color);
 

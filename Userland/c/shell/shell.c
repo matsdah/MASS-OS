@@ -1,12 +1,14 @@
 #include "shell.h"
 #include "userlib.h"
+#include "syscall.h"
+#include "palette.h"
 
 static int cursorVisible = 0;
 
 static void showCursor(void){
     if(!cursorVisible){
         char cursor = CURSOR;
-        sys_write(STDOUT, &cursor, 1);
+        sys_write_color(STDOUT, &cursor, 1, COLOR_ACCENT);
         cursorVisible = 1;
     }
 }
@@ -21,13 +23,13 @@ static void hideCursor(void){
 
 // Bucle principal de la shell de usuario
 void shell_run(void){
-    shellPrintString(WELCOME);
-    shellNewline();
-    shellPrintString("Escriba 'help' para listar comandos.\n");
+    shellPrintString("Escriba ");
+    shellPrintColor("help", COLOR_COMMAND);
+    shellPrintString(" para listar comandos.\n\n");
 
     char buff[BUFF_LENGTH];
     while(1){
-        shellPrintString("> ");
+        shellPrintColor("mass> ", COLOR_ACCENT);
         showCursor();
         shellReadLine(buff, BUFF_LENGTH);
         hideCursor();
@@ -37,6 +39,8 @@ void shell_run(void){
 }
 
 int main(void){
+    clear();
+    shellPrintBanner();
     shell_run();
     return 0;
 }
@@ -77,7 +81,7 @@ void shellReadLine(char * buffer, uint64_t max){
                 sys_decrease_fontsize();
                 redrawFont();
                 showCursor();
-            } else {
+            } else if((unsigned char)c >= ' '){ // ignorar caracteres de control (ESC, TAB)
                 if(idx + 1 < max){ // dejar lugar para terminador NUL
                     buffer[idx++] = c;
                     hideCursor();
@@ -115,11 +119,64 @@ void shellPrintString(char *str){
     }
 }
 
+// Escribe 'count' bytes completos. Si el destino es un pipe lleno el kernel bloquea
+// al proceso y devuelve -1 al despertarlo: hay que reintentar o se pierden datos.
+// Corta si el destino ya no acepta mas (0: pipe sin lectores).
+uint64_t writeAll(uint64_t fd, const char *buf, uint64_t count, uint32_t color){
+    uint64_t done = 0;
+    while(done < count){
+        uint64_t n = sys_write_color(fd, buf + done, count - done, color);
+        if(n == (uint64_t)-1){
+            continue;
+        }
+        if(n == 0){
+            break;
+        }
+        done += n;
+    }
+    return done;
+}
+
+// Escribe un caracter con color, registrandolo antes en el redraw buffer
+static void putcharColor(char c, uint64_t fd, uint32_t color){
+    redraw_append_char(c, fd, color);
+    writeAll(fd, &c, 1, color);
+}
+
 // Escribe un caracter en el descriptor indicado
 void shellPutchar(char c, uint64_t fd){
-    // Registrar en redraw buffer antes de imprimir
-    redraw_append_char(c, fd);
-    sys_write(fd, &c, 1); // escribo el caracter
+    putcharColor(c, fd, COLOR_TEXT);
+}
+
+// Escribe 'count' bytes en STDOUT
+void shellWrite(const char *buf, uint64_t count){
+    for(uint64_t i = 0; i < count; i++){
+        shellPutchar(buf[i], STDOUT);
+    }
+}
+
+// Imprime una cadena en STDOUT con el color indicado
+void shellPrintColor(const char *str, uint32_t color){
+    for(uint32_t i = 0; str != 0 && str[i] != '\0'; i++){
+        putcharColor(str[i], STDOUT, color);
+    }
+}
+
+// Imprime un mensaje de error
+void shellPrintError(const char *str){
+    shellPrintColor(str, COLOR_ERROR);
+}
+
+// Imprime una cadena completando con espacios hasta 'width' columnas
+void shellPrintPadded(const char *str, uint32_t width, uint32_t color){
+    uint32_t len = 0;
+    while(str[len] != '\0'){
+        len++;
+    }
+    shellPrintColor(str, color);
+    for(; len < width; len++){
+        shellPutchar(' ', STDOUT);
+    }
 }
 
 // Salto de línea

@@ -121,11 +121,12 @@ uint64_t fd_read(FD* d, char* buf, uint64_t count, struct PCB* cur){
 
             /* Modo cooked: entregar lineas completas */
             if(tty_get_mode() == TTY_COOKED){
+                tty_fill_line();
                 if(tty_eof && tty_line_len == 0){
                     tty_eof = 0;
                     return 0;
                 }
-                if(tty_line_ready || tty_eof){
+                if(tty_line_ready){
                     uint64_t to_copy = (uint64_t)tty_line_len;
                     if(to_copy > count){
                         to_copy = count;
@@ -136,7 +137,6 @@ uint64_t fd_read(FD* d, char* buf, uint64_t count, struct PCB* cur){
                     if(to_copy == (uint64_t)tty_line_len){
                         tty_line_len = 0;
                         tty_line_ready = 0;
-                        tty_eof = 0;
                     } else {
                         for(int i = 0; i < tty_line_len - (int)to_copy; i++){
                             tty_line[i] = tty_line[i + (int)to_copy];

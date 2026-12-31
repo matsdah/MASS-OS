@@ -1,80 +1,122 @@
-# MASS OS
+<p align="center">
+  <img src="docs/banner.png" alt="MASS OS: kernel x86-64 bare-metal en C y Assembly" width="100%">
+</p>
 
-Kernel **x86-64 bare-metal** escrito en C y Assembly: arranca sin ningún sistema operativo debajo y trae su propia shell. Corre en QEMU.
+<p align="center">
+  <b>Un sistema operativo de 64 bits que arranca sin nada debajo y trae su propia shell.</b><br>
+  <a href="#probarlo">Probarlo</a> ·
+  <a href="#qué-implementa">Qué implementa</a> ·
+  <a href="#arquitectura">Arquitectura</a> ·
+  <a href="#referencia-de-la-shell">Comandos</a>
+</p>
 
-![Shell de MASS OS con la lista de comandos](docs/shell.png)
+> **In English:** MASS OS is a bare-metal x86-64 kernel written in C and Assembly, with preemptive multitasking, two memory managers, semaphores, pipes and its own shell. It runs in QEMU. Built for the Operating Systems course at ITBA, Buenos Aires.
 
-Trabajo Práctico 2 de Sistemas Operativos, [ITBA](https://www.itba.edu.ar/), construido sobre el kernel de Arquitectura de Computadoras.
+![Demo de MASS OS: arranque, help, pipes, ps, mem y mvar](docs/demo.gif)
+
+## Probarlo
+
+Hace falta [Docker](https://www.docker.com/) para compilar y [QEMU](https://www.qemu.org/) (`qemu-system-x86_64`) para ejecutar. Dentro del repositorio:
+
+```bash
+./create.sh     # una sola vez: crea el contenedor de compilación
+./compile.sh    # compila la imagen
+./run.sh        # arranca MASS OS en QEMU
+```
+
+Una vez adentro, algunas cosas para probar:
+
+```bash
+help | wc            # dos procesos conectados por un pipe
+mvar 2 5             # 2 escritores y 5 lectores sincronizados, un color por lector
+test_sync 1000 0     # condición de carrera; con 1 en vez de 0, los semáforos la evitan
+testDiv0             # una excepción de CPU, con el volcado de registros
+```
 
 ## Qué implementa
 
 - **Memoria:** dos administradores intercambiables al compilar, First-Fit y Buddy System.
-- **Procesos:** creación, bloqueo y finalización, con ejecución en foreground y background.
+- **Procesos:** creación, bloqueo y finalización, en foreground y background.
 - **Scheduler:** Round-Robin con cinco niveles de prioridad.
-- **Sincronización:** semáforos con nombre y una MVar nativa para varios lectores y escritores.
+- **Sincronización:** semáforos con nombre, y sobre ellos una MVar para varios lectores y escritores.
 - **Comunicación:** pipes anónimos y con nombre, que la shell usa con `|`.
-- **Espacio de usuario:** syscalls, shell interactiva y programas propios (`cat`, `wc`, `filter`, `kill`, etc.).
+- **Espacio de usuario:** 41 syscalls, shell interactiva y programas propios (`cat`, `wc`, `filter`, `kill`, etc.).
+- **Consola gráfica:** texto a color sobre el framebuffer, con fuente propia de tamaño ajustable.
 
-## Requisitos
+| Procesos, prioridades y memoria | Una excepción, capturada |
+|:---:|:---:|
+| ![ps, nice, block y mem](docs/multitasking.png) | ![División por cero con volcado de registros](docs/exception.png) |
 
-- QEMU para ejecutar la imagen (`qemu-system-x86_64`)
-- Docker Desktop o el daemon Docker en ejecución antes de correr `./create.sh`
+## Arquitectura
 
----
-
-## Primer uso: crear el contenedor
-
-```bash
-./create.sh
+```mermaid
+flowchart TB
+    subgraph U["Userland"]
+        SH["Shell"] --> CMD["Comandos y tests"]
+    end
+    U -- "int 0x80" --> SYS["Dispatcher de syscalls"]
+    subgraph K["Kernel"]
+        SYS --> PROC["Procesos y scheduler"]
+        SYS --> MEM["Memoria<br/>First-Fit o Buddy"]
+        SYS --> SYNC["Semáforos"]
+        SYS --> IO["Descriptores y pipes"]
+        SYS --> DRV["Drivers<br/>video, teclado, sonido, reloj"]
+        IO --> DRV
+        PROC --> MEM
+    end
+    DRV --> HW["Hardware x86-64 o QEMU"]
+    BOOT["Pure64 (bootloader)"] -. "carga" .-> K
 ```
 
-Descarga la imagen `agodio/itba-so-multiarch:3.1` y crea el contenedor `TP_SO_2` con el directorio actual montado en `/root`.
+| Carpeta | Contenido |
+|---------|-----------|
+| [`Kernel/`](Kernel) | Memoria, procesos, scheduler, semáforos, pipes, interrupciones y drivers |
+| [`Userland/`](Userland) | Shell, comandos y tests |
+| [`Bootloader/`](Bootloader) | Pure64 y BMFS |
+| [`Toolchain/`](Toolchain) | Empaquetador de módulos |
 
----
+## Compilación
 
-## Compilar
+El administrador de memoria se elige con la variable `MM`:
 
-```bash
-./compile.sh           # compila con First-Fit (default)
-```
+| Comando | Administrador | Cómo funciona |
+|---------|---------------|---------------|
+| `./compile.sh` | First-Fit (default) | Lista enlazada de bloques libres; usa el primero que alcance. |
+| `MM=BUDDY ./compile.sh` | Buddy System | Bloques de potencia de 2 que se dividen y fusionan de a pares. |
 
-### Selección del memory manager
+<details>
+<summary><b>Problemas comunes y limpieza</b></summary>
 
-El kernel soporta dos implementaciones de memoria, seleccionables en tiempo de compilación mediante la variable de entorno `MM`:
-
-| Comando | Memory Manager |
-|---------|---------------|
-| `./compile.sh` | First-Fit (default) |
-| `MM=FF ./compile.sh` | First-Fit (explícito) |
-| `MM=BUDDY ./compile.sh` | Buddy System |
-
-```bash
-# Buddy System + imagen QEMU
-MM=BUDDY ./compile.sh
-```
-
-> **First-Fit**: lista enlazada de bloques libres; busca el primer bloque que ajuste.
-> **Buddy System**: bloques de potencia de 2; divide y fusiona en pares (`buddies`).
-
----
-
-## Ejecutar
-
-```bash
-./run.sh           # QEMU
-```
-
-**Permiso denegado en la imagen**: el contenedor corre como root, por lo que el `.qcow2` queda con permisos de root. Si `./run.sh` falla:
+**Permiso denegado en la imagen.** Si `./run.sh` falla porque el `.qcow2` quedó con permisos de root:
 
 ```bash
 sudo chown $USER Image/x64BareBonesImage.qcow2
 ```
 
----
+**Limpiar artefactos.** `make` se ejecuta dentro del contenedor:
 
-## Shell de usuario
+```bash
+docker exec -it TP_SO_2 make -C /root clean
+```
 
-Al bootear se inicia una shell interactiva.
+</details>
+
+## Referencia de la shell
+
+![La shell de MASS OS con la lista de comandos](docs/shell.png)
+
+- `&` al final ejecuta en **background** y devuelve el prompt enseguida: `loop &`
+- `|` conecta la salida de un comando con la entrada del siguiente: `help | wc`
+
+| Atajo | Acción |
+|-------|--------|
+| `Ctrl + C` | Mata el proceso en **foreground** más reciente (el hijo, no la shell). |
+| `Ctrl + D` | Envia EOF (`0x04`) al stdin del proceso foreground. |
+| `F1` | Captura snapshot de registros (para luego visualizar con `registers`). |
+| `+` / `-` | Aumenta / disminuye tamaño de fuente durante la edicion de línea. |
+
+<details>
+<summary><b>Todos los comandos y tests</b></summary>
 
 ### Comandos del sistema
 
@@ -97,7 +139,7 @@ Al bootear se inicia una shell interactiva.
 | `cat` | — | Lee stdin y escribe stdout hasta EOF. |
 | `wc` | — | Cuenta líneas, palabras y bytes de stdin. |
 | `filter` | — | Filtra vocales (mayúsculas y minúsculas) de stdin. |
-| `mvar <esc> <lec>` | `esc`: escritores, `lec`: lectores | Problema lectores/escritores sobre MVar nativa del kernel. |
+| `mvar <esc> <lec>` | `esc`: escritores, `lec`: lectores | Problema lectores/escritores sobre MVar de userland, hecha con semáforos. |
 | `ps` | — | Lista procesos activos con PID, prioridad, estado y foreground. |
 
 ### Tests provistos
@@ -109,117 +151,43 @@ Al bootear se inicia una shell interactiva.
 | `test_prio <target>` | `target`: valor a alcanzar | Crea 3 procesos con distintas prioridades; visualiza diferencias de ejecución. |
 | `test_sync <n> <sem>` | `n`: iteraciones, `sem`: 0/1 | Test de condiciones de carrera. Resultado esperado `0` si `sem=1`. Nota: el enunciado especifica 3 params pero la cantidad de pares está hardcodeada en 2. |
 
----
+</details>
 
-## Caracteres especiales de la shell
+<details>
+<summary><b>Más ejemplos</b></summary>
 
-- `&` al final de un comando: ejecuta en **background**. El prompt vuelve inmediatamente.  
-  Ejemplo: `loop &`
-- `|` entre dos comandos: conecta stdout del primero con stdin del segundo mediante un pipe unidireccional.  
-  Ejemplo: `cat | wc`, `filter | cat`
-
----
-
-## Atajos de teclado
-
-| Atajo | Acción |
-|-------|--------|
-| `Ctrl + C` | Mata el proceso en **foreground** más reciente (el hijo, no la shell). |
-| `Ctrl + D` | Envia EOF (`0x04`) al stdin del proceso foreground. |
-| `F1` | Captura snapshot de registros (para luego visualizar con `registers`). |
-| `+` / `-` | Aumenta / disminuye tamaño de fuente durante la edicion de línea. |
-
----
-
-## Ejemplos por fuera de los tests
-
-### Memory Manager
+#### Memory Manager
 ```bash
 mem                    # ver estado actual
 ```
 
-### Procesos y Scheduling
+#### Procesos y Scheduling
 ```bash
 loop &                 # proceso en background
 ps                     # ver procesos activos
 kill <pid>             # matar el loop
 nice <pid> 5           # subir prioridad
 block <pid>            # bloquear/desbloquear
-sh                     # shell anidada; exit o Ctrl+D vuelve
+sh                     # shell anidada; Ctrl+C vuelve a la anterior
 ```
 
-### Sincronización
+#### Sincronización
 ```bash
 test_sync 100 1        # con semáforos; resultado esperado: 0
 test_sync 100 0        # sin semáforos; resultado varia (race condition)
 ```
 
-### IPC (pipes)
+#### IPC (pipes)
 ```bash
 cat | wc               # contar líneas de lo que se escribe por teclado
 filter | cat           # filtrar vocales de stdin
 ```
 
----
+</details>
 
-## Estado de implementación
+## Sobre el proyecto
 
-- **Comandos como procesos reales**: `mem`, `kill`, `nice`, `block`, `loop`, `sh`, `cat`, `wc`, `filter`, `mvar`.
-- **Tests como procesos reales**: `test_mm`, `test_processes`, `test_prio`, `test_sync`.
-- **Built-ins heredados de Arquitectura de Computadoras**: `clear`, `ps`, `printTime`, `printDate`, `registers`, `testDiv0`, `invOp`, `playBeep`.
-
----
-
-## Requerimientos faltantes o parcialmente implementados
-
-- El scheduler usa Round-Robin con prioridades fijas (1–5). El MVar implementa anti-starvation via cooldown para evitar bloqueo de escritores de baja prioridad.
-- `test_sync` acepta 2 parámetros (`<n> <use_sem>`) en lugar de los 3 del enunciado (`<pairs> <increments> <use_sem>`); la cantidad de pares está hardcodeada en 2.
-- Los comandos `clear`, `ps`, `printTime`, `printDate`, `registers`, `testDiv0`, `invOp`, `playBeep` son procesos built-ins, no procesos de usuario. Estas funciones pertenecen al trabajo práctico de la materia Arquitectura de Computadoras, y fue aprobado por el profesor en las 'Office Hours'.
-
----
-
-## Uso de IA / Fragmentos de código asistidos
-
-Algunas partes del código fueron desarrolladas o modificadas con asistencia de la IA generativa OpenCode y GitHub Copilot. Los cambios fueron revisados manualmente, probados en QEMU y adaptados al contexto del TP.
-
-### Cambios asistidos principales (con commits)
-
-**Corrección de bugs y alineación con referencia de la cátedra:**
-- `Userland/c/tests/test_util.c`: distribución uniforme real en `GetUniform()` (eliminó el sesgo de módulo); fix de conteo de caracteres en `printf()`. *(commit `3d57ccb`)*
-- `Userland/c/tests/test_sync.c`: firma de `my_process_inc` cambiada a `int64_t` con retorno de error.
-- `Userland/c/shell/syscall.c` + `Userland/c/shell/userlib.c`: registro de `test_named_pipe` como proceso hijo.
-- `Userland/c/shell/help.c`: corrigió texto de `+`/`-` de "built-in" a "atajo de teclado".
-
-**Estandarización C (`()` -> `(void)`):**
-- `Kernel/c/interrupts/idtLoader.c`, `Kernel/c/drivers/keyboardDriver.c`, `Kernel/c/drivers/videoDriver.c`, `Kernel/c/time.c`
-- `Userland/c/shell/shell.c`, `Userland/c/shell/userlib.c`
-
-**Modularización del Kernel:**
-- `Kernel/Makefile`: reorganización en carpetas (`scheduler/`, `process/`, `semaphore/`, `pipe/`, `interrupts/`, `syscall/`, `lib/`, `sound/`, `kernel/`).
-
-**Modularización de Userland:**
-- `Userland/Makefile`: reorganización en carpetas (`tests/`, `shell/`, `commands/`).
-- Movimiento de 18 archivos `.c` a sus carpetas correspondientes con actualización de includes.
-
-**Documentación:**
-- `README.md`: correcciones (`testMM` -> `test_mm`, descripciones de tests y funciones).
-- `AGENTS.md`: actualizaciones de rutas y convenciones.
-
-### Verificación
-
-Todos los cambios asistidos compilaron con `-Wall -Wextra -Werror` sin warnings y fueron ejecutados en QEMU.
-
----
-
-## Limpiar artefactos
-
-```bash
-make clean
-```
-
-> Nota: `make` debe ejecutarse **dentro** del contenedor Docker (`TP_SO_2`). En el host usar `./compile.sh`.
-
----
+Trabajo Práctico 2 de Sistemas Operativos del [ITBA](https://www.itba.edu.ar/), construido sobre el kernel de Arquitectura de Computadoras. El estado de implementación, los requerimientos parciales y el uso de IA están en las [notas del trabajo práctico](docs/trabajo-practico.md).
 
 ## Licencia
 

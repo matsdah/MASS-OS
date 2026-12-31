@@ -19,7 +19,7 @@ int64_t cat(int argc, char *argv[]) {
         if (n == (uint64_t)-1) {
             continue;
         }
-        sys_write(STDOUT, buf, n);
+        shellWrite(buf, n);
     }
 
     return 0;

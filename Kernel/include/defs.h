@@ -17,7 +17,7 @@
 
 #define MIN_CHAR 0
 #define MAX_CHAR 256
-#define CANT_SYS 40
+#define CANT_SYS 41
 #define TTY_RAW   0
 #define TTY_COOKED 1
 #define STDOUT 1
@@ -40,7 +40,6 @@
 #define DOWN_ARROW 0x50
 #define BREAKCODE_OFFSET 128
 #define L_CONTROL 0x1D
-#define LETTERS 26
 #define BACKSPACE 0x0E
 #define MAX_FONT_SIZE 5
 

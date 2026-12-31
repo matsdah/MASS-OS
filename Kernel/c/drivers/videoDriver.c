@@ -1,5 +1,6 @@
 #include "../include/videoDriver.h"
 #include "../include/font.h"
+#include "../include/palette.h"
 #include <stdint.h>
 #include "../include/defs.h"
 #include <string.h>
@@ -44,7 +45,7 @@ static vbe_mode_info_t * vbe_mode_info = (vbe_mode_info_t *) 0x5C00;
 
 static uint64_t currentX = 0;
 static uint64_t currentY = 0;
-static const int bgColor = 0x000000;            // Negro
+static const uint32_t bgColor = COLOR_BG;
 static uint64_t defaultTextSize = TEXT_SIZE;    // Tamaño por defecto
 static void updateCursor(void);
 static void moveRight(void);
@@ -60,15 +61,6 @@ uint16_t getScreenWidth(void){
 // Alto en píxeles del modo actual
 uint16_t getScreenHeight(void){
     return vbe_mode_info->height;
-}
-
-// Permite ajustar el tamaño por defecto usado por putChar
-void setDefaultTextSize(uint64_t size){ 
-    defaultTextSize = (size == 0) ? (1) : (size);
-}
-
-uint64_t getDefaultTextSize(void){
-    return defaultTextSize;
 }
 
 int validPosition(uint64_t x,  uint64_t y){
@@ -194,15 +186,6 @@ static void updateCursor(){
     if(!validPosition(currentX + (uint64_t)FONT_WIDTH * defaultTextSize - 1, currentY + (uint64_t)FONT_HEIGHT * defaultTextSize - 1)){
         newLine();
     }
-}
-
-// Imprime una cadena en (x,y) con tamaño escalado
-void setTextSize(uint8_t size){
-    if(size == 0){
-        size = 1;
-    }
-
-    defaultTextSize = size;
 }
 
 

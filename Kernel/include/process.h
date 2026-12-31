@@ -19,7 +19,7 @@ typedef enum {
     PROCESS_ZOMBIE  = 4
 } ProcessState;
 
-typedef void (*ProcessEntry)(int argc, char **argv);
+typedef int64_t (*ProcessEntry)(int argc, char **argv);
 
 /* Tabla de procesos para Kernel. */
 typedef struct PCB{
@@ -30,6 +30,7 @@ typedef struct PCB{
     uint8_t remaining_quanta;   /* Cuanta restante en el quantum actual. */
     uint32_t wait_ticks;        /* Ticks acumulados esperando CPU (aging). */
     ProcessState state;         /* Estado del proceso. */
+    uint8_t paused;             /* 1 = bloqueado a pedido (sys_block o creado pausado), no por una espera del kernel. */
     uint64_t *rsp;              /* RSP guardado (valido cuando no esta RUNNING) */
     uint64_t *stack_base;       /* base del stack mm_malloc (para liberar) */
     uint8_t foreground;         /* Indica si el proceso es foreground (1) o background (0). */
@@ -59,11 +60,12 @@ void process_exit(int retval);
 PCB* process_get(uint64_t pid);
 PCB* process_current(void);
 void process_set_current(PCB *p);
-void process_kill(uint64_t pid);
+int process_kill(uint64_t pid);
+uint64_t* process_recover(uint64_t* rsp);
 void process_kill_foreground(void);
 void process_block(uint64_t pid);
 void process_unblock(uint64_t pid);
-void process_nice(uint64_t pid, uint8_t new_priority);
+int process_nice(uint64_t pid, uint8_t new_priority);
 int process_waitpid(uint64_t pid);
 uint64_t process_ps(ProcessInfo *buf, uint64_t max);
 void process_pipe_setup(uint64_t pid, int stdio_fd, int target);

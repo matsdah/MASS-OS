@@ -3,6 +3,13 @@ include Makefile.inc
 MODULE=0000-sampleCodeModule.bin
 SAMPLE_DATA=0001-sampleDataModule.bin
 
+MM ?= FF
+ifeq ($(MM), BUDDY)
+    MM_FLAG = -DMM_BUDDY
+else
+    MM_FLAG = -DMM_FF
+endif
+
 SOURCES=$(wildcard _loader.c c/*.c c/tests/*.c c/shell/*.c c/commands/*.c)
 SOURCES_ASM=$(wildcard asm/*.asm)
 OBJECTS=$(SOURCES:.c=.o)
@@ -14,7 +21,7 @@ $(MODULE): $(OBJECTS) $(OBJECTS_ASM)
 	$(LD) $(LDFLAGS) -T sampleCodeModule.ld -o $(MODULE) $(OBJECTS) $(OBJECTS_ASM)
 
 %.o: %.c
-	$(GCC) $(GCCFLAGS) -Ic/include -c $< -o $@
+	$(GCC) $(GCCFLAGS) $(MM_FLAG) -Ic/include -c $< -o $@
 
 %.o: %.asm
 	$(ASM) $(ASMFLAGS) $< -o $@

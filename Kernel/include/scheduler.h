@@ -32,6 +32,9 @@ void scheduler_add(PCB* p);
    cuando no hay ningun otro proceso READY. No vive en la run_queue. */
 void scheduler_set_idle(PCB* p);
 
+/* Indica si p es el proceso idle. */
+int scheduler_is_idle(const PCB* p);
+
 /* Elimina un proceso de la cola de ejecución. */
 void scheduler_remove(PCB* p);
 

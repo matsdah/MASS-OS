@@ -1,5 +1,6 @@
 #include "syscallDispatcher.h"
 #include "videoDriver.h"
+#include "palette.h"
 #include "keyboardDriver.h"
 #include "lib.h"
 #include "defs.h"
@@ -37,7 +38,7 @@ void sys_decrease_fontsize(void){
 }
 
 void sys_clear(void){
-    clearScreen(0x000000);
+    clearScreen(COLOR_BG);
 }
 
 uint64_t sys_write_color(uint64_t fd, const char * buff, uint64_t count, uint32_t color){
@@ -61,7 +62,7 @@ uint64_t sys_write_color(uint64_t fd, const char * buff, uint64_t count, uint32_
 }
 
 uint64_t sys_write(uint64_t fd, const char * buff, uint64_t count){
-    return sys_write_color(fd, buff, count, 0xFFFFFF);
+    return sys_write_color(fd, buff, count, COLOR_TEXT);
 }
 
 uint64_t sys_read(uint64_t fd, char * buff, uint64_t count){
@@ -152,32 +153,41 @@ uint64_t sys_ps(uint64_t buffer, uint64_t max_count) {
     return process_ps((ProcessInfo *)buffer, max_count);
 }
 
-void sys_kill(uint64_t pid) {
-    process_kill(pid);
+int64_t sys_kill(uint64_t pid) {
+    return process_kill(pid);
 }
 
-void sys_nice(uint64_t pid, uint64_t new_priority) {
-    process_nice(pid, (uint8_t)new_priority);
+int64_t sys_nice(uint64_t pid, uint64_t new_priority) {
+    return process_nice(pid, (uint8_t)new_priority);
 }
 
+/* Alterna la pausa de un proceso. Retorna 0 si la cambio, -1 si el proceso no
+   existe, -2 si esta en una espera interna del kernel. */
 int64_t sys_block(uint64_t pid) {
     PCB* p = process_get(pid);
     if(p == NULL || p->state == PROCESS_FREE || p->state == PROCESS_ZOMBIE){
         return -1;
     }
-    if(p->state == PROCESS_BLOCKED && p->waiting_for != 0){
-        return -1;
-    }
     if(p->state == PROCESS_BLOCKED){
+        /* Si espera un semaforo, pipe, teclado o hijo, solo el kernel puede
+           despertarlo: hacerlo desde aca lo dejaria pasar sin el recurso. */
+        if(!p->paused){
+            return -2;
+        }
         process_unblock(pid);
     } else {
         process_block(pid);
+        p->paused = 1;
     }
     return 0;
 }
 
 void sys_unblock(uint64_t pid) {
-    process_unblock(pid);
+    PCB* p = process_get(pid);
+    /* Igual que sys_block: solo levanta pausas pedidas, no esperas del kernel. */
+    if(p != NULL && p->paused){
+        process_unblock(pid);
+    }
 }
 
 void sys_yield(void) {
@@ -297,6 +307,22 @@ int64_t sys_tty_mode(uint64_t mode){
     return (int64_t)prev;
 }
 
+/* Retorna 1 si el fd del proceso actual es una terminal, 0 si no (ej: un pipe). */
+int64_t sys_isatty(uint64_t fd){
+    PCB *cur = process_current();
+    if(cur == NULL){
+        return 0;
+    }
+
+    int real_fd = (fd <= FD_STDOUT) ? cur->fd[fd] : (int)fd;
+    if(real_fd < 0){
+        return 0;
+    }
+
+    FD *d = fd_get((uint64_t)real_fd);
+    return d != NULL && d->type == FD_TERMINAL;
+}
+
 /* Tabla de syscalls */
 void * syscalls[CANT_SYS] = {
     &sys_registers,         // 0
@@ -339,4 +365,5 @@ void * syscalls[CANT_SYS] = {
     &sys_pipe_setup,        // 37
     &sys_tty_mode,           // 38
     &sys_write_color,        // 39
+    &sys_isatty,             // 40
 };

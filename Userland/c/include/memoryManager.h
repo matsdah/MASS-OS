@@ -13,16 +13,4 @@ typedef struct {
     uint64_t alloc_count;   /* Cantidad de bloques asignados actualmente por usuario. */
 } MemStatus;
 
-/* Inicializa el memory manager sobre el bloque [start, start+size) */
-void mm_init(void *start, uint64_t size);
-
-/* Reserva 'size' bytes. Retorna NULL si no hay espacio. */
-void *mm_malloc(uint64_t size);
-
-/* Libera el bloque apuntado por 'ptr'. Si ptr es NULL, no hace nada. */
-void mm_free(void *ptr);
-
-/* Llena 'status' con el estado actual de la memoria. */ 
-void mm_status(MemStatus *status);
-
 #endif

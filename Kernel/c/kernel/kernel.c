@@ -25,10 +25,12 @@ static void * const sampleCodeModuleAddress = (void*)0x400000;
 static void * const sampleDataModuleAddress = (void*)0x500000;
 
 // Proceso idle: ejecuta hlt en loop. Siempre READY, nunca se bloquea.
-static void idle_entry(int argc, char **argv) {
+static int64_t idle_entry(int argc, char **argv) {
     (void)argc; (void)argv;
     while (1)
         _hlt();
+
+    return 0;
 }
 
 // Punto de entrada del kernel: arranca el scheduler (nunca retorna)
@@ -56,6 +58,9 @@ void * getStackBase(void){
 
 // Carga modulos, inicializa subsistemas y crea los procesos iniciales
 void * initializeKernelBinary(void){
+    // Sin interrupciones hasta que arranque el primer proceso
+    _cli();
+
     void * moduleAddresses[] = {sampleCodeModuleAddress, sampleDataModuleAddress};
 
     loadModules(&endOfKernelBinary, moduleAddresses);

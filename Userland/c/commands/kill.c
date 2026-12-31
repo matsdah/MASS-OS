@@ -4,17 +4,20 @@
 
 int64_t kill_cmd(int argc, char *argv[]){
     if(argc != 1){
-        shellPrintString("uso: kill <pid>\n");
+        shellPrintError("uso: kill <pid>\n");
         return -1;
     }
 
     int64_t pid = satoi(argv[0]);
-    if(pid < 0){
-        shellPrintString("PID invalido\n");
+    if(!is_valid_uint(argv[0])){
+        shellPrintError("PID invalido\n");
         return -1;
     }
 
-    sys_kill((uint64_t)pid);
+    if(sys_kill((uint64_t)pid) < 0){
+        shellPrintError("No se pudo terminar: PID inexistente o protegido\n");
+        return -1;
+    }
 
     shellPrintString("Proceso ");
     char buf[16];

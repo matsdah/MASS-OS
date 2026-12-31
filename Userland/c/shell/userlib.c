@@ -3,6 +3,7 @@
 #include "../include/userlib.h"
 #include "../include/shell.h"
 #include "../include/syscall.h"
+#include "../include/palette.h"
 #include "../include/test_util.h"
 
 static Command commands[] = {
@@ -13,21 +14,9 @@ static Command commands[] = {
     {"testDiv0", divideByZero},
     {"invOp", invOp},
     {"playBeep", playBeep},
-    {"test_mm", test_mm_cmd},
-    {"test_processes", test_processes_cmd},
-    {"test_prio", test_prio_cmd},
-    {"test_sync", test_sync_cmd},
     {"ps", ps},
     {0, 0},
 };
-
-/* Argumentos del comando actual: lo setea processLine antes de invocar al
-   comando, y se accede via cmd_args(). NULL si no hay argumentos. */
-static const char *g_cmd_args = 0;
-
-const char *cmd_args(void){
-    return g_cmd_args;
-}
 
 
 RedrawStruct redrawBuffer[REDRAW_BUFF];
@@ -36,7 +25,12 @@ void redraw_reset(void){
     redrawLength = 0;
 }
 
-void redraw_append_char(char c, uint64_t fd){
+void redraw_append_char(char c, uint64_t fd, uint32_t color){
+    // Lo que va a un pipe no se ve en pantalla: no hay que redibujarlo
+    if(!sys_isatty(fd)){
+        return;
+    }
+
     if(redrawLength >= REDRAW_BUFF){
         // drop oldest
         for(uint32_t i = 1; i < redrawLength; i++){
@@ -46,6 +40,7 @@ void redraw_append_char(char c, uint64_t fd){
     }
     redrawBuffer[redrawLength].character = c;
     redrawBuffer[redrawLength].fd = fd;
+    redrawBuffer[redrawLength].color = color;
     redrawLength++;
 }
 
@@ -126,45 +121,14 @@ void playBeep(void){
     sys_beep(NOTE_A4, QUARTER);
 }
 
-// Redibuja la pantalla luego de cambiar el tamaño de fuente
+// Redibuja la pantalla luego de cambiar el tamaño de fuente.
+// Escribe de a un caracter: un buffer local de REDRAW_BUFF desborda el stack de 4 KB del proceso.
 void redrawFont(void){
-    sys_clear(); 
-
-    if(redrawLength == 0){
-        return;
-    } 
-
-    char buffer[REDRAW_BUFF]; 
-
-    uint64_t current = redrawBuffer[0].fd;
-    uint32_t idx = 0;
+    sys_clear();
 
     for(uint32_t i = 0; i < redrawLength; i++){
-        if(redrawBuffer[i].fd != current || idx >= sizeof(buffer) - 1){
-            if(idx > 0){
-                sys_write(current, buffer, idx);
-                idx = 0;
-            }
-            current = redrawBuffer[i].fd;
-        }
-        buffer[idx++] = redrawBuffer[i].character;
+        sys_write_color(redrawBuffer[i].fd, &redrawBuffer[i].character, 1, redrawBuffer[i].color);
     }
-    
-    if(idx > 0){
-        sys_write(current, buffer, idx);
-    }
-}
-
-// Aumenta tamaño de fuente y refresca contenido
-void shellIncreaseFontSize(void){
-    sys_increase_fontsize(); 
-    redrawFont();
-}
-
-// Disminuye tamaño de fuente y refresca contenido
-void shellDecreaseFontSize(void){ 
-    sys_decrease_fontsize(); 
-    redrawFont();
 }
 
 // Limpia la pantalla
@@ -187,14 +151,14 @@ void invOp(void){
     gen_invalid_opcode();
 }
 
-// Imprime el snapshot de registros (CTRL para capturar)
+// Imprime el snapshot de registros (F1 para capturar)
 void registers(void){
     char buffer[REGSBUFF];
 
     if(sys_registers(buffer)){
         shellPrintString(buffer);
     } else{
-        shellPrintString("Presione CTRL para guardar los registros.\n");
+        shellPrintString("Presione F1 para guardar los registros.\n");
     }
 }
 
@@ -243,6 +207,16 @@ void printTime(void){
     printTimeAndDate(timeBuff, ':');
 }
 
+// Cantidad de dias del mes (1-12). El RTC da el año en dos digitos (2000-2099),
+// rango en el que son bisiestos todos los multiplos de 4.
+static int days_in_month(int month, int year){
+    static const uint8_t days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if(month == 2 && year % 4 == 0){
+        return 29;
+    }
+    return days[month - 1];
+}
+
 // Imprime fecha local considerando rollover por UTC-3
 void printDate(void){
     uint8_t timeBuff[3];
@@ -258,17 +232,17 @@ void printDate(void){
         day--;
         
         if(day <= 0){
-            day = 30;
             int month = ((dateBuff[1] >> 4) * 10) + (dateBuff[1] & 0x0F);
+            int year = ((dateBuff[2] >> 4) * 10) + (dateBuff[2] & 0x0F);
             month--;
             
             if(month <= 0){
                month = 12;
-               int year = ((dateBuff[2] >> 4) * 10) + (dateBuff[2] & 0x0F);
-               year--;
+               year = (year + 99) % 100;
                dateBuff[2] = ((year / 10) << 4) | (year % 10);
             }
 
+            day = days_in_month(month, year);
             dateBuff[1] = ((month / 10) << 4) | (month % 10);
         }
 
@@ -309,20 +283,12 @@ static int strcmp(const char *a, const char *b){
     return (unsigned char)*a - (unsigned char)*b;
 }
 
-// putchar usando sys_write
+// putchar sobre STDOUT
 uint64_t putchar(char c){
     char buff[1];
     buff[0] = c;
-    redraw_append_char(c, STDOUT);
-    return sys_write(STDOUT, buff, 1);
-}
-
-char getchar(void){
-    char c;
-    uint64_t n;
-    while((n = sys_read(0, &c, 1)) == (uint64_t)-1)
-        ;
-    return c;
+    redraw_append_char(c, STDOUT, COLOR_TEXT);
+    return writeAll(STDOUT, buff, 1, COLOR_TEXT);
 }
 
 /* Lista de comandos que se spawnean como procesos hijos en vez de
@@ -338,7 +304,7 @@ static int is_child_command(const char *name){
     return 0;
 }
 
-/* Copia tokenizada de cmd_args en argv[]. Retorna argc. */
+/* Copia tokenizada de src en argv[]. Retorna argc. */
 static int parse_args(char *src, char **argv, int max_argv){
     int argc = 0;
 
@@ -397,7 +363,7 @@ static int parse_pipe(char *buff, char **left, char **right){
 static void handle_pipe(char *left, char *right, int bg){
     int fds[2];
     if(sys_pipe(fds) < 0){
-        shellPrintString("Error creando pipe\n");
+        shellPrintError("Error creando pipe\n");
         return;
     }
 
@@ -426,7 +392,7 @@ static void handle_pipe(char *left, char *right, int bg){
     }
 
     if(!is_child_command(left_name) || !is_child_command(right_name)){
-        shellPrintString("Pipe solo soporta comandos externos\n");
+        shellPrintError("Pipe solo soporta comandos externos\n");
         sys_close((uint64_t)fds[0]);
         sys_close((uint64_t)fds[1]);
         return;
@@ -442,17 +408,20 @@ static void handle_pipe(char *left, char *right, int bg){
     if(right_args)
         argc2 = parse_args(right_args, argv2, 15);
 
-    int64_t pid1 = my_create_process_fg(left_name, (uint64_t)argc1, argv1, 3);
+    /* bit 1: arrancan pausados hasta conectar el pipe; bit 0: primer plano */
+    uint8_t flags = bg ? 2 : 3;
+
+    int64_t pid1 = my_create_process_fg(left_name, (uint64_t)argc1, argv1, flags);
     if(pid1 < 0){
-        shellPrintString("Error creando proceso izquierdo\n");
+        shellPrintError("Error creando proceso izquierdo\n");
         sys_close((uint64_t)fds[0]);
         sys_close((uint64_t)fds[1]);
         return;
     }
 
-    int64_t pid2 = my_create_process_fg(right_name, (uint64_t)argc2, argv2, 3);
+    int64_t pid2 = my_create_process_fg(right_name, (uint64_t)argc2, argv2, flags);
     if(pid2 < 0){
-        shellPrintString("Error creando proceso derecho\n");
+        shellPrintError("Error creando proceso derecho\n");
         sys_kill((uint64_t)pid1);
         sys_close((uint64_t)fds[0]);
         sys_close((uint64_t)fds[1]);
@@ -494,6 +463,10 @@ static void handle_pipe(char *left, char *right, int bg){
 void processLine(char *buff, uint32_t *history_len){
     (void)history_len;
 
+    while(*buff == ' '){
+        buff++;
+    }
+
     if(strlen(buff) == 0){
         return;
     }
@@ -517,12 +490,18 @@ void processLine(char *buff, uint32_t *history_len){
     /* Detectar '|' para pipes entre comandos */
     char *pipe_left, *pipe_right;
     if(parse_pipe(buff, &pipe_left, &pipe_right)){
+        for(size_t i = 0; pipe_right[i]; i++){
+            if(pipe_right[i] == '|'){
+                shellPrintError("Solo se admite un pipe por linea\n");
+                return;
+            }
+        }
         handle_pipe(pipe_left, pipe_right, bg);
         return;
     }
 
     /* Separar nombre del comando y argumentos */
-    g_cmd_args = 0;
+    char *args = 0;
 
     for(size_t i = 0; buff[i]; i++){
         
@@ -535,7 +514,7 @@ void processLine(char *buff, uint32_t *history_len){
             }
             
             if(buff[j] != '\0'){
-                g_cmd_args = &buff[j];
+                args = &buff[j];
             }
 
             break;
@@ -545,17 +524,16 @@ void processLine(char *buff, uint32_t *history_len){
     /* ¿Es un comando que se spawnea como proceso hijo? */
     if(is_child_command(buff)){
         char *argv[16] = {0};
-        int argc = 0;
-        if(g_cmd_args)
-            argc = parse_args((char *)g_cmd_args, argv, 15);
+        int argc = parse_args(args, argv, 15);
 
         if(!bg){
             shellPrintString("\b"); /* Ocultar cursor '_' antes de ceder foreground */
-            sys_tty_mode(TTY_COOKED);
+            /* La shell anidada maneja su propio eco y edicion: necesita modo raw */
+            sys_tty_mode(strcmp(buff, "sh") == 0 ? TTY_RAW : TTY_COOKED);
         }
         int64_t pid = my_create_process_fg(buff, (uint64_t)argc, argv, bg ? 0 : 1);
         if(pid < 0){
-            shellPrintString("Error creando proceso\n");
+            shellPrintError("Error creando proceso\n");
         } else if(!bg){
             /* Foreground: esperar a que termine */
             my_wait(pid);
@@ -573,16 +551,15 @@ void processLine(char *buff, uint32_t *history_len){
         for(int i = 0; commands[i].name != 0; i++){
             if(strcmp(buff, commands[i].name) == 0){
                 commands[i].function();
-                g_cmd_args = 0;
                 return;
             }
         }
-        shellPrintString("Comando no reconocido! Escriba 'help' para ver los comandos disponibles.\n");
+        shellPrintError("Comando no reconocido! Escriba 'help' para ver los comandos disponibles.\n");
     }
-    g_cmd_args = 0;
 }
 
 static const char *state_names[] = {"FREE", "READY", "RUNNING", "BLOCKED", "ZOMBIE"};
+static const uint32_t state_colors[] = {COLOR_DIM, COLOR_INFO, COLOR_OK, COLOR_COMMAND, COLOR_ERROR};
 
 /* Muestra la lista de procesos activos con PID, nombre, prioridad y estado. */ 
 void ps(void){
@@ -590,34 +567,23 @@ void ps(void){
     uint64_t count = sys_ps(buf, MAX_PROCESSES);
     char tmp[24];
 
-    shellPrintString("PID  PRI  FG  STATE    NAME\n");
-    shellPrintString("---  ---  --  -------  --------\n");
+    shellPrintColor("PID      PRI  FG  STATE    NAME\n", COLOR_TITLE);
+    shellPrintColor("-------  ---  --  -------  --------\n", COLOR_DIM);
 
     for(uint64_t i = 0; i < count; i++){
-        // PID
+        // El separador va aparte para que un PID largo no se pegue a la prioridad
         num_to_str(buf[i].pid, tmp, 10);
-        shellPrintString(tmp);
-        shellPrintString("    ");
+        shellPrintPadded(tmp, 7, COLOR_TEXT);
+        shellPrintString("  ");
 
-        // Prioridad
         num_to_str(buf[i].priority, tmp, 10);
-        shellPrintString(tmp);
-        shellPrintString("    ");
+        shellPrintPadded(tmp, 5, COLOR_TEXT);
 
-        // Foreground
-        shellPrintString(buf[i].foreground ? "Y " : "N ");
-        shellPrintString("  ");
+        shellPrintPadded(buf[i].foreground ? "Y" : "N", 4, COLOR_TEXT);
 
-        // Estado
         uint8_t st = buf[i].state;
-        if(st <= 4){
-            shellPrintString((char *)state_names[st]);
-        } else{
-            shellPrintString("?");
-        }
-        shellPrintString("  ");
+        shellPrintPadded(st <= 4 ? state_names[st] : "?", 9, st <= 4 ? state_colors[st] : COLOR_DIM);
 
-        // Nombre
         shellPrintString(buf[i].name);
         shellPrintString("\n");
     }

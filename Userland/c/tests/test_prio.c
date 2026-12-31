@@ -29,7 +29,7 @@ static uint8_t get_current_priority(void){
 }
 
 /* Función para incrementar un valor desde 0 hasta max_value. */
-void zero_to_max(int argc, char *argv[]){
+int64_t zero_to_max(int argc, char *argv[]){
     (void)argc; 
     (void)argv;
     uint64_t value = 0;
@@ -40,6 +40,7 @@ void zero_to_max(int argc, char *argv[]){
 
     uint8_t pr = get_current_priority();
     printf("PROCESS %d DONE! PRIO: %d\n", (int)my_getpid(), (int)pr);
+    return 0;
 }
 
 static int64_t test_prio_internal(uint64_t argc, char *argv[]){
@@ -48,18 +49,18 @@ static int64_t test_prio_internal(uint64_t argc, char *argv[]){
     uint64_t i;
 
     if(argc != 1){
-        shellPrintString("uso: test_prio <max_value>\n");
+        shellPrintError("uso: test_prio <max_value>\n");
         return -1;
     }
 
     /* Validar que argv[0] sea un numero positivo. */
     if(!is_valid_uint(argv[0])){
-        shellPrintString("test_prio: max_value debe ser un numero positivo\n");
+        shellPrintError("test_prio: max_value debe ser un numero positivo\n");
         return -1;
     }
 
     if((max_value = (uint64_t)satoi(argv[0])) == 0){
-        shellPrintString("test_prio: max_value debe ser mayor a 0\n");
+        shellPrintError("test_prio: max_value debe ser mayor a 0\n");
         return -1;
     }
 
@@ -107,32 +108,6 @@ static int64_t test_prio_internal(uint64_t argc, char *argv[]){
 
     return 0;
 }
-/* Wrapper de shell: test_prio <max_value> */
-void test_prio_cmd(void) {
-    const char* args = cmd_args();
-    if(!args){
-        shellPrintString("uso: test_prio <max_value>\n");
-        return;
-    }
-
-    /* El argumento es <max_value>. Si es vacio o no numerico, rechazar. */
-    if(args[0] == '\0'){
-        shellPrintString("uso: test_prio <max_value>\n");
-        return;
-    }
-
-    char *p = (char *)args;
-    for(; *p; p++){
-        if(*p < '0' || *p > '9'){
-            shellPrintString("test_prio: max_value debe ser un numero positivo\n");
-            return;
-        }
-    }
-
-    char* argv[1] = {(char *)args};
-    test_prio_internal(1, argv);
-}
-
 /* Entry point para ser spawneado como proceso hijo */
 int64_t test_prio_entry(int argc, char *argv[]) {
     return test_prio_internal((uint64_t)argc, argv);
