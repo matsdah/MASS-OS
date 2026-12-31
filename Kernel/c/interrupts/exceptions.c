@@ -7,16 +7,16 @@
 #include "../include/process.h"
 #include <stdint.h>
 
-Exception exceptionsArray[] = 
-	{&zeroDivision, 
-	0, 
-	0, 
-	0, 
-	0, 
-	0, 
-	&invalidOpcode};
-
-char * exceptionMessage[] = { "zeroDivision Exception!", "invalidOpcode Exception!"};
+// Mensaje de cada vector; los que no figuran usan uno generico
+static const char * const exceptionMessage[CPU_EXCEPTIONS] = {
+	[0]  = "zeroDivision Exception!",
+	[3]  = "breakpoint Exception!",
+	[6]  = "invalidOpcode Exception!",
+	[8]  = "doubleFault Exception!",
+	[12] = "stackFault Exception!",
+	[13] = "generalProtection Exception!",
+	[PAGE_FAULT_ID] = "pageFault Exception!"
+};
 
 // regsArray es llenado por la ISR (asm/interrupts.asm) al ocurrir una excepción
 
@@ -39,6 +39,8 @@ static void printHex64(uint64_t val){
 	videoPrint(buff, COLOR_TEXT);
 }
 
+static void exceptionHandler(int exception);
+
 static void printRegistersSnapshot(void){
 	const char * regs[] = {
 		"RAX: 0x", "RBX: 0x", "RCX: 0x", "RDX: 0x", "RBP: 0x", "RDI: 0x", "RSI: 0x",
@@ -53,36 +55,42 @@ static void printRegistersSnapshot(void){
 	}
 }
 
-void zeroDivision(void){
-	exceptionHandler(exceptionMessage[0]);
-}
-
-void invalidOpcode(void){
-	exceptionHandler(exceptionMessage[1]);
-}
-
-// Llama al handler de la excepción si existe. Retorna el RSP con el que debe
-// continuar la CPU (ver process_recover)
+// Informa la excepción. Retorna el RSP con el que debe continuar la CPU
+// (ver process_recover)
 uint64_t * exceptionDispatcher(int exception, uint64_t * rsp){
-	Exception ex = exceptionsArray[exception];
-
-	if(ex != 0){
-		ex();
-	}
+	exceptionHandler(exception);
 
 	// El handler habilita interrupciones para esperar ENTER
 	_cli();
 	return process_recover(rsp);
 }
 
-// Mensaje de error y espera a ENTER para continuar
-void exceptionHandler(char * msg){
+// Mensaje de error y espera a ENTER para continuar. Un proceso en background no
+// espera: el teclado es de la shell.
+static void exceptionHandler(int exception){
+	const char * msg = exceptionMessage[exception];
+	if(msg == 0){
+		msg = "cpu Exception!";
+	}
+	uint64_t faultAddress = readCR2();
+	PCB * current = process_current();
+
 	newLine();
 	videoPrint(msg, COLOR_ERROR);
 	newLine();
+	if(exception == PAGE_FAULT_ID){
+		videoPrint("Direccion: 0x", COLOR_DIM);
+		printHex64(faultAddress);
+		newLine();
+	}
 	videoPrint("Snapshot de registros:", COLOR_TEXT);
 	newLine();
 	printRegistersSnapshot();
+
+	if(current == 0 || !current->foreground){
+		return;
+	}
+
 	videoPrint("Presiona ENTER para continuar...", COLOR_TEXT);
 	newLine();
 

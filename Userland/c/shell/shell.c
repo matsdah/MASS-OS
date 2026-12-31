@@ -21,8 +21,9 @@ static void hideCursor(void){
     }
 }
 
-// Bucle principal de la shell de usuario
-void shell_run(void){
+// Bucle principal de la shell de usuario. Con exitOnEof termina al acabarse la
+// entrada (shell anidada); la principal no tiene a donde volver y sigue.
+void shell_run(int exitOnEof){
     shellPrintString("Escriba ");
     shellPrintColor("help", COLOR_COMMAND);
     shellPrintString(" para listar comandos.\n\n");
@@ -31,9 +32,12 @@ void shell_run(void){
     while(1){
         shellPrintColor("mass> ", COLOR_ACCENT);
         showCursor();
-        shellReadLine(buff, BUFF_LENGTH);
+        int got = shellReadLine(buff, BUFF_LENGTH, exitOnEof);
         hideCursor();
         shellNewline();
+        if(!got){
+            return;
+        }
         processLine(buff, 0);
     }
 }
@@ -41,12 +45,13 @@ void shell_run(void){
 int main(void){
     clear();
     shellPrintBanner();
-    shell_run();
+    shell_run(0);
     return 0;
 }
 
-// Lee una línea desde teclado con cursor parpadeante
-void shellReadLine(char * buffer, uint64_t max){
+// Lee una línea desde teclado con cursor parpadeante. Retorna 0 si se acabó la
+// entrada (Ctrl+D, o un pipe cerrado) y exitOnEof está activo; si no, 1.
+int shellReadLine(char * buffer, uint64_t max, int exitOnEof){
     char c;
     uint32_t idx = 0;
     uint64_t lastBlink = sys_ticks();
@@ -92,6 +97,10 @@ void shellReadLine(char * buffer, uint64_t max){
 
             // Reiniciar temporizador de parpadeo tras cualquier input
             lastBlink = sys_ticks();
+        } else if(n == 0 && exitOnEof && idx == 0){
+            return 0;
+        } else if(n == 0 && exitOnEof && !sys_isatty(0)){
+            break; // última línea de un pipe, sin '\n': ejecutarla
         } else {
             // Sin input: gestionar parpadeo
             uint64_t now = sys_ticks();
@@ -107,6 +116,7 @@ void shellReadLine(char * buffer, uint64_t max){
     }
 
     buffer[idx] = 0;
+    return 1;
 }
 
 // Imprime una cadena en STDOUT

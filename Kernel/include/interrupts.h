@@ -6,8 +6,13 @@
 void _irq00Handler(void);
 void _irq01Handler(void);
 void _irq128Handler(void);
-void _exception0Handler(void);
-void _exception6Handler(void);
+
+// Entradas de las excepciones de la CPU, una por vector
+#define CPU_EXCEPTIONS 32
+extern const uint64_t exceptionStubs[CPU_EXCEPTIONS];
+
+// Direccion que provoco el ultimo page fault
+uint64_t readCR2(void);
  
 void _cli(void);
 void _sti(void);

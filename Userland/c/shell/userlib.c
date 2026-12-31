@@ -408,8 +408,8 @@ static void handle_pipe(char *left, char *right, int bg){
     if(right_args)
         argc2 = parse_args(right_args, argv2, 15);
 
-    /* bit 1: arrancan pausados hasta conectar el pipe; bit 0: primer plano */
-    uint8_t flags = bg ? 2 : 3;
+    /* Arrancan pausados hasta conectar el pipe */
+    uint8_t flags = PROC_NEW_GROUP | PROC_PAUSED | (bg ? 0 : PROC_FOREGROUND);
 
     int64_t pid1 = my_create_process_fg(left_name, (uint64_t)argc1, argv1, flags);
     if(pid1 < 0){
@@ -523,6 +523,11 @@ void processLine(char *buff, uint32_t *history_len){
 
     /* ¿Es un comando que se spawnea como proceso hijo? */
     if(is_child_command(buff)){
+        if(bg && strcmp(buff, "sh") == 0){
+            shellPrintError("sh necesita el teclado: no se puede ejecutar en background\n");
+            return;
+        }
+
         char *argv[16] = {0};
         int argc = parse_args(args, argv, 15);
 
@@ -531,7 +536,7 @@ void processLine(char *buff, uint32_t *history_len){
             /* La shell anidada maneja su propio eco y edicion: necesita modo raw */
             sys_tty_mode(strcmp(buff, "sh") == 0 ? TTY_RAW : TTY_COOKED);
         }
-        int64_t pid = my_create_process_fg(buff, (uint64_t)argc, argv, bg ? 0 : 1);
+        int64_t pid = my_create_process_fg(buff, (uint64_t)argc, argv, PROC_NEW_GROUP | (bg ? 0 : PROC_FOREGROUND));
         if(pid < 0){
             shellPrintError("Error creando proceso\n");
         } else if(!bg){

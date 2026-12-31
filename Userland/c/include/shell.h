@@ -25,7 +25,7 @@ void shellPrintBanner(void);
 void shellPutchar(char c, uint64_t fd);
 void shellWrite(const char *buf, uint64_t count);
 void shellNewline(void);
-void shellReadLine(char * buffer, uint64_t max);
-void shell_run(void);
+int shellReadLine(char * buffer, uint64_t max, int exitOnEof);
+void shell_run(int exitOnEof);
 
 #endif
