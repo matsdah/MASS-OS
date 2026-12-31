@@ -1,3 +1,4 @@
+#include "../include/palette.h"
 #include "../include/videoDriver.h"
 #include "../include/keyboardDriver.h"
 #include "../include/naiveConsole.h"
@@ -5,6 +6,9 @@
 #include "../include/lib.h"
 #include "../include/process.h"
 #include <stdint.h>
+
+#define TTY_LINE_LENGTH 256
+#define EOT 0x04   // Ctrl + D
 
 static PCB *kbd_waiting_process = NULL;
 
@@ -35,7 +39,6 @@ char kbd_mayus[KBD_LENGTH] = {
 };
 
 char * kbd_manager[] = {kbd_min, kbd_mayus};
-static __attribute__((unused)) uint8_t pressedKeys[LETTERS] = {0};
 
 static char buff[BUFF_LENGTH];
 static char registersBuff[REGISTERS_BUFFER_SIZE];
@@ -50,7 +53,7 @@ static void storeSnapshot(void);
 
 /* Estado de terminal cooked mode */
 int tty_mode = TTY_RAW;
-char tty_line[256];
+char tty_line[TTY_LINE_LENGTH];
 int tty_line_len = 0;
 int tty_line_ready = 0;
 int tty_eof = 0;
@@ -77,13 +80,6 @@ void writeBuff(unsigned char c){
     }
 }
 
-// Reinicia el buffer de teclado
-void clearBuff(void){
-    buff_size = 0;
-    start_index = 0;
-    end_index = 0;
-}
-
 // Extrae un byte del buffer; -1 si vacío
 uint8_t getFromBuffer(void){
     if(buff_size == 0){
@@ -105,6 +101,66 @@ uint64_t readKeyBuff(char * buff, uint64_t count){
     }
 
     return i;
+}
+
+static void wakeReader(void){
+    if(kbd_waiting_process != NULL){
+        kbd_waiting_process->state = PROCESS_READY;
+        kbd_waiting_process = NULL;
+    }
+}
+
+// Edita la linea cooked con un caracter (eco, backspace, Enter, Ctrl+D).
+// Retorna 1 si ya hay algo para entregar: una linea o EOF.
+static int ttyInput(char c){
+    if(c == EOT){
+        if(tty_line_len > 0){
+            tty_line_ready = 1;   // linea a medio escribir: se entrega sin '\n'
+        } else {
+            tty_eof = 1;
+        }
+        return 1;
+    }
+
+    if(c == '\n'){
+        videoPutChar(c, COLOR_TEXT);
+        tty_line[tty_line_len++] = c;
+        tty_line_ready = 1;
+        return 1;
+    }
+
+    if(c == '\b'){
+        if(tty_line_len > 0){
+            tty_line_len--;
+            videoPutChar('\b', COLOR_TEXT);
+        }
+    } else if(tty_line_len < TTY_LINE_LENGTH - 1){
+        videoPutChar(c, COLOR_TEXT);
+        tty_line[tty_line_len++] = c;
+    }
+
+    return 0;
+}
+
+// Pasa a la linea cooked las teclas pulsadas cuando nadie leia, en orden y hasta
+// completar una linea. El resto queda en el buffer para la proxima lectura, sea de
+// este proceso o de la shell (type-ahead).
+void tty_fill_line(void){
+    while(!tty_line_ready && !tty_eof && buff_size > 0){
+        ttyInput((char)getFromBuffer());
+    }
+}
+
+// Entrega una tecla: a la linea cooked si hay un lector esperando; si no, al buffer
+static void deliverKey(char c){
+    if(tty_mode == TTY_COOKED && kbd_waiting_process != NULL){
+        if(ttyInput(c)){
+            wakeReader();
+        }
+    } else {
+        writeBuff(c);
+        wakeReader();
+    }
 }
 
 // Traduce el scancode leído por la ISR y lo almacena en el buffer
@@ -131,54 +187,20 @@ void handlePressedKey(void){
         process_kill_foreground();
         return;
     } else if(ctrl && scancode == 0x20){  // Ctrl + D: enviar EOF
-        if(tty_mode == TTY_COOKED && kbd_waiting_process != NULL){
-            if(tty_line_len > 0){
-                tty_line_ready = 1;
-            } else {
-                tty_eof = 1;
-            }
-            kbd_waiting_process->state = PROCESS_READY;
-            kbd_waiting_process = NULL;
-        } else {
-            writeBuff(0x04);
-            if(kbd_waiting_process != NULL){
-                kbd_waiting_process->state = PROCESS_READY;
-                kbd_waiting_process = NULL;
-            }
-        }
+        deliverKey(EOT);
         return;
     } else if(scancode == CAPS_LOCK){
         caps = !caps;
     } else if(!(scancode & BREAK_CODE)){
-        char c = kbd_manager[(shift + caps) % 2][scancode];
+        // Caps Lock solo invierte mayusculas/minusculas: no afecta digitos ni simbolos
+        int is_letter = kbd_min[scancode] >= 'a' && kbd_min[scancode] <= 'z';
+        char c = kbd_manager[shift ^ (caps && is_letter)][scancode];
 
-        if(tty_mode == TTY_COOKED && kbd_waiting_process != NULL){
-            if(c == '\n'){
-                videoPutChar(c, 0xFFFFFF);
-                tty_line[tty_line_len++] = c;
-                tty_line_ready = 1;
-                kbd_waiting_process->state = PROCESS_READY;
-                kbd_waiting_process = NULL;
-            } else if(c == '\b'){
-                if(tty_line_len > 0){
-                    tty_line_len--;
-                    videoPutChar('\b', 0xFFFFFF);
-                }
-            } else {
-                if(tty_line_len < (int)sizeof(tty_line) - 1){
-                    videoPutChar(c, 0xFFFFFF);
-                    tty_line[tty_line_len++] = c;
-                }
-            }
-        } else {
-            writeBuff(c);
-
-            // Despertar al proceso que esperaba input
-            if(kbd_waiting_process != NULL){
-                kbd_waiting_process->state = PROCESS_READY;
-                kbd_waiting_process = NULL;
-            }
+        if(c == 0){
+            return;   // tecla sin caracter asociado (F2, Alt, etc.)
         }
+
+        deliverKey(c);
     }
 }
 

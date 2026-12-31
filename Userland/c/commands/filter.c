@@ -33,7 +33,7 @@ int64_t filter(int argc, char *argv[]) {
         }
 
         if (out_len > 0) {
-            sys_write(STDOUT, buf, out_len);
+            shellWrite(buf, out_len);
         }
     }
 

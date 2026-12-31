@@ -1,6 +1,5 @@
 // API userland: wrappers de syscalls y utilitarios minimos.
 // sys_read(fd, buf, count): retorna READ_BLOCKED (-1) si bloquea, 0 si EOF, >0 si leyo bytes.
-// getchar() bloquea hasta que haya una tecla disponible.
 // Redraw buffer registra salida para re-render al cambiar tamaño de fuente.
 #ifndef USERLIB_H
 #define USERLIB_H
@@ -50,14 +49,16 @@ typedef struct {
 
 typedef struct{
     char character;
+    uint32_t color;
     uint64_t fd;
 }RedrawStruct;
 
 void redraw_reset(void);
-void redraw_append_char(char c, uint64_t fd);
+void redraw_append_char(char c, uint64_t fd, uint32_t color);
 
 // ─── Syscalls de IO ───────────────────────────────────────────────────────────
 uint64_t sys_write(uint64_t fd, const char * buff, uint64_t count);
+uint64_t writeAll(uint64_t fd, const char *buf, uint64_t count, uint32_t color);
 uint64_t sys_read(uint64_t fd, char * buff, uint64_t count);
 uint64_t sys_registers(char * buff);
 void sys_time(uint8_t * buff);
@@ -85,8 +86,8 @@ int64_t  sys_create_process(const char *name, void *entry,
 void     sys_exit(int retval);
 uint64_t sys_getpid(void);
 uint64_t sys_ps(ProcessInfo *buffer, uint64_t max_count);
-void     sys_kill(uint64_t pid);
-void     sys_nice(uint64_t pid, uint64_t new_priority);
+int64_t  sys_kill(uint64_t pid);
+int64_t  sys_nice(uint64_t pid, uint64_t new_priority);
 int64_t  sys_block(uint64_t pid);
 void     sys_unblock(uint64_t pid);
 void     sys_yield(void);
@@ -101,19 +102,13 @@ int64_t  sys_pipe_open(const char *name, int fds[2]);
 int64_t  sys_close(uint64_t fd);
 int64_t  sys_pipe_setup(uint64_t pid, uint64_t stdio_fd, uint64_t target);
 int64_t  sys_tty_mode(int mode);
+int64_t  sys_isatty(uint64_t fd);
 
 // ─── Utilitarios ─────────────────────────────────────────────────────────────
 uint64_t putchar(char c);
-char getchar(void);
 void processLine(char * buff, uint32_t * history_len);
 uint64_t num_to_str(uint64_t value, char * dest, int base);
 void gen_invalid_opcode(void);
-
-// ─── Argumentos del comando actual ────────────────────────────────────────────
-// Devuelve el resto de la linea (despues del primer espacio) o NULL si no hay
-// argumentos. Lo setea processLine antes de invocar al comando. Usado por
-// test_proc y test_prio.
-const char *cmd_args(void);
 
 // ─── Comandos de shell ────────────────────────────────────────────────────────
 void clear(void);
@@ -125,8 +120,6 @@ void playBeep(void);
 void invOp(void);
 uint8_t adjustHour(uint8_t hour, int offset);
 void printTimeAndDate(uint8_t* buff, char separator);
-void shellIncreaseFontSize(void);
-void shellDecreaseFontSize(void);
 void redrawFont(void);
 void ps(void);
 

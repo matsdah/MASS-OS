@@ -27,6 +27,10 @@ void scheduler_set_idle(PCB* p){
     idle_pcb = p;
 }
 
+int scheduler_is_idle(const PCB* p){
+    return p != NULL && p == idle_pcb;
+}
+
 /* Bono de aging: +1 por cada AGING_INTERVAL ticks esperando, hasta el tope. */
 static int aging_bonus(const PCB *p){
     int b = (int)(p->wait_ticks / AGING_INTERVAL);

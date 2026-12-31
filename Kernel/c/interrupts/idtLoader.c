@@ -23,7 +23,8 @@ typedef struct {
 static DESCR_INT idt[256] = {0};
 static void setup_IDT_entry (int index, uint64_t offset);
 
-// Inicializa la IDT con handlers básicos y habilita interrupciones
+// Inicializa la IDT con handlers básicos. NO habilita interrupciones: el heap y los
+// procesos todavía no existen. Lo hace el iretq que arranca el primer proceso (IF=1).
 void load_idt(void){
   setup_IDT_entry(0x20, (uint64_t)&_irq00Handler);      // Timer
   setup_IDT_entry(0x21, (uint64_t)&_irq01Handler);      // Keyboard
@@ -40,8 +41,6 @@ void load_idt(void){
   // Mask PIC
   picMasterMask(0xFC);
   picSlaveMask(0xFF);
-
-  _sti();
 }
 
 // Configura una entrada de la IDT en modo 64 bits (interrupt gate)

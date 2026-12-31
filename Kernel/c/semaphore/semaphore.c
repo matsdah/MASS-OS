@@ -43,6 +43,16 @@ static int sem_str_eq(const char *a, const char *b){
     return ((unsigned char)*a == (unsigned char)*b);
 }
 
+/* Indica si el nombre entra completo (con su '\0') en SEM_NAME_LEN. */
+static int name_fits(const char *name){
+    for(int i = 0; i < SEM_NAME_LEN; i++){
+        if(name[i] == '\0'){
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Copia una string de nombre de semáforo. */
 static void sem_str_copy(char *dst, const char *src, int max) {
     int i = 0;
@@ -161,10 +171,12 @@ void sem_init(void){
     }
 } 
 
-/* Abre (o crea) un semáforo por nombre. Retorna 1 en éxito, 0 si tabla llena. */
+/* Abre (o crea) un semáforo por nombre. Retorna 1 en éxito, 0 si la tabla
+   está llena o el nombre es inválido (NULL o de SEM_NAME_LEN caracteres o más). */
 int64_t sem_open(const char* name, uint64_t initial_value){
 
-    if(!name){
+    /* Un nombre que no entra se guardaria truncado y despues no se encontraria. */
+    if(!name || !name_fits(name)){
         return 0;
     }
 
@@ -271,9 +283,18 @@ int64_t sem_post(const char *name){
 
     sem_lock(&s->lock);
 
-    /* El que hace post libera su tenencia (no-op si no la tenía). */
+    /* Actualizar la tenencia del que hace post:
+         - Si tenía este semáforo (uso como mutex): lo libera.
+         - Si no lo tenía, está señalizando a otro proceso (productor/consumidor:
+           wait(empty) ... post(full)). Lo que había tomado ya quedó consumido y lo
+           devolverá la contraparte, así que deja de ser suyo: si muere ahora,
+           sem_cleanup_for_process no debe devolverlo por segunda vez. */
     if(cur != NULL){
-        cur->held_sems &= ~(1u << idx);
+        if((cur->held_sems >> idx) & 1u){
+            cur->held_sems &= ~(1u << idx);
+        } else {
+            cur->held_sems = 0;
+        }
     }
 
     s->value++;

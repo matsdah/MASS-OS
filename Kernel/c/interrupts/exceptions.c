@@ -1,8 +1,10 @@
 #include "../include/exceptions.h"
 #include "../include/videoDriver.h"
+#include "../include/palette.h"
 #include "../include/keyboardDriver.h"
 #include "../include/interrupts.h"
 #include "../include/naiveConsole.h"
+#include "../include/process.h"
 #include <stdint.h>
 
 Exception exceptionsArray[] = 
@@ -34,7 +36,7 @@ static void printHex64(uint64_t val){
 	}
 	
 	buff[k] = 0;
-	videoPrint(buff, 0xFFFFFF);
+	videoPrint(buff, COLOR_TEXT);
 }
 
 static void printRegistersSnapshot(void){
@@ -45,7 +47,7 @@ static void printRegistersSnapshot(void){
 	};
 
 	for(int i = 0; i < 20; i++){
-		videoPrint(regs[i], 0xFFFFFF);
+		videoPrint(regs[i], COLOR_DIM);
 		printHex64(regsArray[i]);
 		newLine();
 	}
@@ -59,24 +61,29 @@ void invalidOpcode(void){
 	exceptionHandler(exceptionMessage[1]);
 }
 
-// Llama al handler de la excepción si existe
-void exceptionDispatcher(int exception){
+// Llama al handler de la excepción si existe. Retorna el RSP con el que debe
+// continuar la CPU (ver process_recover)
+uint64_t * exceptionDispatcher(int exception, uint64_t * rsp){
 	Exception ex = exceptionsArray[exception];
 
 	if(ex != 0){
 		ex();
 	}
+
+	// El handler habilita interrupciones para esperar ENTER
+	_cli();
+	return process_recover(rsp);
 }
 
 // Mensaje de error y espera a ENTER para continuar
 void exceptionHandler(char * msg){
 	newLine();
-	videoPrint(msg, 0xFFFFFF);
+	videoPrint(msg, COLOR_ERROR);
 	newLine();
-	videoPrint("Snapshot de registros:", 0xFFFFFF);
+	videoPrint("Snapshot de registros:", COLOR_TEXT);
 	newLine();
 	printRegistersSnapshot();
-	videoPrint("Presiona ENTER para continuar...", 0xFFFFFF);
+	videoPrint("Presiona ENTER para continuar...", COLOR_TEXT);
 	newLine();
 
 	_sti();

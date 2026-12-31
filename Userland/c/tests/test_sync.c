@@ -95,19 +95,19 @@ static int64_t test_sync_internal(uint64_t argc, char *argv[]){
     uint64_t pids[2 * TOTAL_PAIR_PROCESSES];
 
     if(argc != 2){
-        shellPrintString("uso: test_sync <n> <use_sem>\n");
+        shellPrintError("uso: test_sync <n> <use_sem>\n");
         return -1;
     }
 
     /* n: cantidad de iteraciones, debe ser un entero positivo. */
     if(!is_valid_uint(argv[0]) || satoi(argv[0]) == 0){
-        shellPrintString("test_sync: n debe ser un numero positivo\n");
+        shellPrintError("test_sync: n debe ser un numero positivo\n");
         return -1;
     }
 
     /* use_sem: bandera 0 (sin semaforo) o 1 (con semaforo). */
     if(!is_valid_uint(argv[1]) || satoi(argv[1]) > 1){
-        shellPrintString("test_sync: use_sem debe ser 0 o 1\n");
+        shellPrintError("test_sync: use_sem debe ser 0 o 1\n");
         return -1;
     }
 
@@ -136,45 +136,6 @@ static int64_t test_sync_internal(uint64_t argc, char *argv[]){
     printf("Valor final: %d\n", (int)global);
 
     return 0;
-}
-
-/* Wrapper de shell: test_sync <n> <use_sem>
- * Parsea argumentos y ejecuta el test en el mismo proceso. */
-void test_sync_cmd(void){
-    const char* args = cmd_args();
-
-    if(!args){
-        shellPrintString("uso: test_sync <n> <use_sem>\n");
-        return;
-    }
-
-    char buf[64];
-    uint64_t i = 0;
-
-    while(args[i] && i < 63){ 
-        buf[i] = args[i]; i++;
-    }
-
-    buf[i] = '\0';
-
-    char *p = buf;
-
-    while(*p && *p != ' '){
-        p++;
-    }
-
-    if(*p == ' '){
-        *p = '\0';
-        p++;
-        while(*p == ' ') p++;
-    }else{
-        shellPrintString("uso: test_sync <n> <use_sem>\n");
-        return;
-    }
-
-    /* Reutilizamos el buffer tokenizado como argv. */
-    char* argv[2] = {buf, p};
-    test_sync_internal(2, argv);
 }
 
 /* Entry point para ser spawneado como proceso hijo, no como built-in. */

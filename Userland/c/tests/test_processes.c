@@ -12,6 +12,15 @@ typedef struct P_rq{
     enum State state;
 } p_rq;
 
+/* Mata los procesos que sigan vivos, para no dejar la tabla ocupada si el test falla. */
+static void kill_remaining(p_rq *p_rqs, uint64_t count){
+    for(uint64_t i = 0; i < count; i++){
+        if(p_rqs[i].state != KILLED){
+            my_kill((uint64_t)p_rqs[i].pid);
+        }
+    }
+}
+
 static int64_t test_processes_internal(uint64_t argc, char* argv[]){
     uint8_t rq;
     uint8_t alive = 0;
@@ -20,17 +29,17 @@ static int64_t test_processes_internal(uint64_t argc, char* argv[]){
     char* argvAux[] = {0};
 
     if(argc != 1){
-        shellPrintString("uso: test_processes <max_processes>\n");
+        shellPrintError("uso: test_processes <max_processes>\n");
         return -1;
     }
 
     if(!is_valid_uint(argv[0])){
-        shellPrintString("test_processes: max_processes debe ser un numero positivo\n");
+        shellPrintError("test_processes: max_processes debe ser un numero positivo\n");
         return -1;
     }
 
     if((max_processes = (uint64_t)satoi(argv[0])) == 0){
-        shellPrintString("test_processes: max_processes debe ser mayor a 0\n");
+        shellPrintError("test_processes: max_processes debe ser mayor a 0\n");
         return -1;
     }
 
@@ -38,7 +47,7 @@ static int64_t test_processes_internal(uint64_t argc, char* argv[]){
      * son de 8 bits, asi que se acota max_processes para evitar VLA gigantes y
      * desbordes de iteracion. */
     if(max_processes > MAX_PROCESSES){
-        shellPrintString("test_processes: max_processes excede el maximo (64)\n");
+        shellPrintError("test_processes: max_processes excede el maximo (64)\n");
         return -1;
     }
 
@@ -51,6 +60,7 @@ static int64_t test_processes_internal(uint64_t argc, char* argv[]){
 
             if(p_rqs[rq].pid == -1){
                 printf("test_processes: ERROR creando proceso\n");
+                kill_remaining(p_rqs, rq);
                 return -1;
             }else{
                 p_rqs[rq].state = RUNNING;
@@ -70,6 +80,7 @@ static int64_t test_processes_internal(uint64_t argc, char* argv[]){
                         if(p_rqs[rq].state == RUNNING || p_rqs[rq].state == BLOCKED){
                             if(my_kill((uint64_t)p_rqs[rq].pid) == -1){
                                 printf("test_processes: ERROR matando proceso\n");
+                                kill_remaining(p_rqs, max_processes);
                                 return -1;
                             }
 
@@ -84,6 +95,7 @@ static int64_t test_processes_internal(uint64_t argc, char* argv[]){
                         if(p_rqs[rq].state == RUNNING){
                             if(my_block((uint64_t)p_rqs[rq].pid) == -1){
                                 printf("test_processes: ERROR bloqueando proceso\n");
+                                kill_remaining(p_rqs, max_processes);
                                 return -1;
                             }
                             p_rqs[rq].state = BLOCKED;
@@ -100,6 +112,7 @@ static int64_t test_processes_internal(uint64_t argc, char* argv[]){
 
                     if(my_unblock((uint64_t)p_rqs[rq].pid) == -1){
                         printf("test_processes: ERROR desbloqueando proceso\n");
+                        kill_remaining(p_rqs, max_processes);
                         return -1;
                     }
 
@@ -109,19 +122,6 @@ static int64_t test_processes_internal(uint64_t argc, char* argv[]){
             }
         }
     }
-}
-
-/* Wrapper de shell: test_processes <max_processes> */
-void test_processes_cmd(void) {
-    const char* args = cmd_args();
-    
-    if(!args){
-        shellPrintString("uso: test_processes <max_processes>\n");
-        return;
-    }
-
-    char* argv[1] = {(char* )args};
-    test_processes_internal(1, argv);
 }
 
 /* Entry point para ser spawneado como proceso hijo */

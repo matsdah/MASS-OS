@@ -8,7 +8,6 @@
 #define STDOUT 1
 #define TTY_RAW   0
 #define TTY_COOKED 1
-#define WELCOME "Bienvenido al MASS OS!\n"
 #define BUFF_LENGTH 100
 
 typedef void (*Runnable)(void);
@@ -19,7 +18,12 @@ typedef struct Command{
 } Command;
 
 void shellPrintString(char *str);
+void shellPrintColor(const char *str, uint32_t color);
+void shellPrintError(const char *str);
+void shellPrintPadded(const char *str, uint32_t width, uint32_t color);
+void shellPrintBanner(void);
 void shellPutchar(char c, uint64_t fd);
+void shellWrite(const char *buf, uint64_t count);
 void shellNewline(void);
 void shellReadLine(char * buffer, uint64_t max);
 void shell_run(void);

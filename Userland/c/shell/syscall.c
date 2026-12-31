@@ -6,7 +6,7 @@
 /* Entrada en el registro de procesos. */
 typedef struct {
     const char *name;
-    void *fn;
+    int64_t (*fn)(int argc, char *argv[]);
 } ProcEntry;
 
 /* Funcion para comparar cadenas de caracteres. */
@@ -25,27 +25,27 @@ static int str_eq(const char *a, const char *b) {
 
 /* Registro de procesos disponibles. */
 static ProcEntry registry[] = {
-    {"endless_loop", (void *)endless_loop},
-    {"endless_loop_print", (void *)endless_loop_print},
-    {"loop", (void *)endless_loop_print},
-    {"zero_to_max", (void *)zero_to_max},
-    {"my_process_inc", (void *)my_process_inc},
-    {"test_mm", (void *)test_mm_entry},
-    {"test_processes", (void *)test_processes_entry},
-    {"test_prio", (void *)test_prio_entry},
-    {"test_sync", (void *)test_sync_entry},
-    {"mem", (void *)mem},
-    {"kill", (void *)kill_cmd},
-    {"nice", (void *)nice_cmd},
-    {"block", (void *)block_cmd},
-    {"sh", (void *)sh_entry},
-    {"cat", (void *)cat},
-    {"wc", (void *)wc},
-    {"mvar", (void *)mvar},
-    {"mvar_writer", (void *)mvar_writer},
-    {"mvar_reader", (void *)mvar_reader},
-    {"filter", (void *)filter},
-    {"help", (void *)help},
+    {"endless_loop", endless_loop},
+    {"endless_loop_print", endless_loop_print},
+    {"loop", endless_loop_print},
+    {"zero_to_max", zero_to_max},
+    {"my_process_inc", my_process_inc},
+    {"test_mm", test_mm_entry},
+    {"test_processes", test_processes_entry},
+    {"test_prio", test_prio_entry},
+    {"test_sync", test_sync_entry},
+    {"mem", mem},
+    {"kill", kill_cmd},
+    {"nice", nice_cmd},
+    {"block", block_cmd},
+    {"sh", sh_entry},
+    {"cat", cat},
+    {"wc", wc},
+    {"mvar", mvar},
+    {"mvar_writer", mvar_writer},
+    {"mvar_reader", mvar_reader},
+    {"filter", filter},
+    {"help", help},
     {0, 0}
 };
 
@@ -63,19 +63,17 @@ int64_t my_create_process_fg(char *name, uint64_t argc, char *argv[], uint8_t fg
     int i;
     for (i = 0; registry[i].name; i++) {
         if (str_eq(registry[i].name, name))
-            return sys_create_process(name, registry[i].fn, (int)argc, argv, fg);
+            return sys_create_process(name, (void *)registry[i].fn, (int)argc, argv, fg);
     }
     return -1;
 }
 
 int64_t my_nice(uint64_t pid, uint64_t newPrio) {
-    sys_nice(pid, newPrio);
-    return 0;
+    return sys_nice(pid, newPrio);
 }
 
 int64_t my_kill(uint64_t pid) {
-    sys_kill(pid);
-    return 0;
+    return sys_kill(pid);
 }
 
 int64_t my_block(uint64_t pid) {
@@ -111,12 +109,4 @@ int64_t my_sem_post(char *name) {
 
 int64_t my_sem_close(char *name) {
     return sys_sem_close(name);
-}
-
-int64_t my_pipe_open(char *name, int fds[2]) {
-    return sys_pipe_open(name, fds);
-}
-
-int64_t my_pipe_setup(uint64_t pid, uint64_t stdio_fd, uint64_t target) {
-    return sys_pipe_setup(pid, stdio_fd, target);
 }

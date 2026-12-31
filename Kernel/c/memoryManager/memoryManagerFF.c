@@ -36,6 +36,11 @@ static void *malloc_impl(uint64_t size, int is_kernel){
         return NULL;
     }
 
+    /* Un pedido enorme daria la vuelta a 0 al alinear. */
+    if(size > UINT64_MAX - 7){
+        return NULL;
+    }
+
     /* Alinear a 8 bytes para evitar accesos desalineados. */
     size = (size + 7) & ~(uint64_t)7;
 

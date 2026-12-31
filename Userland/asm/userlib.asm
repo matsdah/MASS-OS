@@ -39,6 +39,7 @@ GLOBAL sys_pipe_open
 GLOBAL sys_pipe_setup
 GLOBAL sys_tty_mode
 GLOBAL sys_write_color
+GLOBAL sys_isatty
 
 section .text
 
@@ -179,6 +180,11 @@ sys_read:
 
 sys_write:
 	mov rax, 4
+	int 0x80
+	ret
+
+sys_isatty:
+	mov rax, 40
 	int 0x80
 	ret
 

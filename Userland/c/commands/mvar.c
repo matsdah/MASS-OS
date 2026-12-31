@@ -34,7 +34,7 @@ static const uint32_t reader_colors[] = {
     0xCCCCCC, /* 0: gris claro */
     0xFF0000, /* 1: rojo */
     0x00FF00, /* 2: verde */
-    0x0000FF, /* 3: azul */
+    0x4D8DFF, /* 3: azul */
     0xFFFF00, /* 4: amarillo */
     0x00FFFF, /* 5: cyan */
     0xFF00FF, /* 6: magenta */
@@ -180,21 +180,6 @@ int64_t user_mvar_take(const char *name){
     return (int64_t)(unsigned char)val;
 }
 
-/* Destruye una MVar. Cierra sus semáforos. */
-void user_mvar_destroy(const char *name){
-    user_mvar_t *mv = find_umvar(name);
-    if(mv == NULL) return;
-
-    char sem_empty[UMVAR_NAME_LEN + 2];
-    char sem_full[UMVAR_NAME_LEN + 2];
-    build_sem_names(name, sem_empty, sem_full);
-
-    my_sem_close(sem_empty);
-    my_sem_close(sem_full);
-    mv->in_use = 0;
-    mv->name[0] = '\0';
-}
-
 /* ─── Comandos de shell ────────────────────────────────────────────────────── */
 
 /* Espera activa aleatoria */
@@ -228,7 +213,7 @@ static void build_mvar_name(uint64_t pid, char *out){
 }
 
 /* Escritor i: loop infinito */
-void mvar_writer(int argc, char *argv[]){
+int64_t mvar_writer(int argc, char *argv[]){
     if(argc < 2){
         sys_exit(1);
     }
@@ -252,11 +237,11 @@ void mvar_writer(int argc, char *argv[]){
     }
 
     user_mvar_close_sems(name);
-    sys_exit(0);
+    return 0;
 }
 
 /* Lector i: loop infinito */
-void mvar_reader(int argc, char *argv[]){
+int64_t mvar_reader(int argc, char *argv[]){
     if(argc < 2){
         sys_exit(1);
     }
@@ -278,24 +263,26 @@ void mvar_reader(int argc, char *argv[]){
             break;
         }
         char c = (char)(unsigned char)r;
-        sys_write_color(STDOUT, &c, 1, color);
+        writeAll(STDOUT, &c, 1, color);
     }
 
     user_mvar_close_sems(name);
-    sys_exit(0);
+    return 0;
 }
 
 /* mvar <escritores> <lectores>
  * Crea una MVar de userland y spawnea writers/readers. */
 int64_t mvar(int argc, char *argv[]){
-    if(argc < 2){
+    if(argc != 2){
+        shellPrintError("uso: mvar <escritores> <lectores>\n");
         return -1;
     }
 
     int writers = (int)satoi(argv[0]);
     int readers = (int)satoi(argv[1]);
 
-    if(writers <= 0 || readers <= 0){
+    if(!is_valid_uint(argv[0]) || !is_valid_uint(argv[1]) || writers <= 0 || readers <= 0){
+        shellPrintError("mvar: escritores y lectores deben ser numeros positivos\n");
         return -1;
     }
 

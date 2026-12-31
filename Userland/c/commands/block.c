@@ -4,19 +4,23 @@
 
 int64_t block_cmd(int argc, char *argv[]){
     if(argc != 1){
-        shellPrintString("uso: block <pid>\n");
+        shellPrintError("uso: block <pid>\n");
         return -1;
     }
 
     int64_t pid = satoi(argv[0]);
-    if(pid < 0){
-        shellPrintString("PID invalido\n");
+    if(!is_valid_uint(argv[0])){
+        shellPrintError("PID invalido\n");
         return -1;
     }
 
     int64_t rc = sys_block((uint64_t)pid);
+    if(rc == -1){
+        shellPrintError("No existe un proceso con ese PID\n");
+        return -1;
+    }
     if(rc < 0){
-        shellPrintString("No se puede modificar un proceso bloqueado por syscall interna.\n");
+        shellPrintError("No se puede modificar un proceso bloqueado por syscall interna.\n");
         return -1;
     }
 

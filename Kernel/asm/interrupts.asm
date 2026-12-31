@@ -7,23 +7,16 @@ GLOBAL _hlt
 GLOBAL load_idt_asm
 GLOBAL _irq00Handler
 GLOBAL _irq01Handler
-GLOBAL _irq02Handler
-GLOBAL _irq03Handler
-GLOBAL _irq04Handler
-GLOBAL _irq05Handler
 GLOBAL _irq128Handler
 GLOBAL _exception0Handler
 GLOBAL _exception6Handler
-GLOBAL syscallIntRoutine
 GLOBAL pressed_key
 GLOBAL regsArray
 GLOBAL kbd_scancode_read
 GLOBAL scheduler_start_asm
 
 EXTERN irqDispatcher
-EXTERN int80Dispatcher
 EXTERN exceptionDispatcher
-EXTERN getStackBase
 EXTERN syscalls
 EXTERN scheduler_tick
 EXTERN scheduler_yield_impl
@@ -65,19 +58,6 @@ SECTION .text
 	pop rcx
 	pop rbx
 	pop rax
-%endmacro
-
-%macro irqHandlerMaster 1
-	pushState
-
-	mov rdi, %1 ; pasaje de parametro
-	call irqDispatcher
-
-	mov al, 20h
-	out 20h, al
-
-	popState
-	iretq
 %endmacro
 
 %macro exceptionHandler 1
@@ -129,13 +109,10 @@ SECTION .text
 
 	mov rdi, %1
 	mov rsi, rsp
-	call exceptionDispatcher
+	call exceptionDispatcher    ; retorna el RSP con el que seguir
+	mov rsp, rax
 
 	popState
-	call getStackBase
-
-	mov qword [rsp+8*3], rax
-	mov qword [rsp], userland
 	iretq
 %endmacro
 
@@ -260,22 +237,6 @@ _irq01Handler:
 	popState
 	iretq
 
-;Cascade pic never called
-_irq02Handler:
-	irqHandlerMaster 2
-
-;Serial Port 2 and 4
-_irq03Handler:
-	irqHandlerMaster 3
-
-;Serial Port 1 and 3
-_irq04Handler:
-	irqHandlerMaster 4
-
-;USB
-_irq05Handler:
-	irqHandlerMaster 5
-
 ;Zero Division Exception
 _exception0Handler:
 	exceptionHandler 0
@@ -291,7 +252,7 @@ _exception6Handler:
 _irq128Handler:
 	pushState
 
-	cmp rax, 40                 ; CANT_SYS = 40 (índices 0..39 válidos)
+	cmp rax, 41                 ; CANT_SYS = 41 (índices 0..40 válidos)
 	jge .invalid_syscall
 
 	call [syscalls + rax * 8]
@@ -339,10 +300,6 @@ kbd_scancode_read:
 	ret
 
 SECTION .bss
-	aux resq 1
 	regsArray resq 20
 	pressed_key resq 1
-	SNAPSHOT_KEY equ 0x1D
-
-SECTION .data
-	userland equ 0x400000
+	SNAPSHOT_KEY equ 0x3B       ; F1, la misma tecla que atiende handlePressedKey

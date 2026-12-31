@@ -6,9 +6,6 @@
 uint16_t getScreenWidth(void);
 uint16_t getScreenHeight(void);
 int validPosition(uint64_t x, uint64_t y);
-void setDefaultTextSize(uint64_t size);
-uint64_t getDefaultTextSize(void);
-void setTextSize(uint8_t size);
 void increaseFontSize(void);
 void decreaseFontSize(void);
 void putPixel(uint32_t hexColor, uint64_t x, uint64_t y);

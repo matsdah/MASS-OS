@@ -121,6 +121,11 @@ static void *malloc_impl(uint64_t size, int is_kernel){
         return NULL;
     }
 
+    /* Un pedido enorme daria la vuelta al sumarle el header. */
+    if(size > UINT64_MAX - sizeof(BlockHdr)){
+        return NULL;
+    }
+
     int order = size_to_order(size + sizeof(BlockHdr));
     if(order < 0){
         return NULL;

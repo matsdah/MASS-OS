@@ -15,6 +15,18 @@ static PCB process_table[MAX_PROCESSES];
 static uint64_t next_pid = 0;
 static PCB* current_process = NULL;
 
+/* Codigos de salida de hijos que terminaron antes de que su padre llamara a waitpid.
+   El scheduler recicla el PCB apenas el proceso muere, asi que el valor se guarda
+   aparte. Es circular: si nadie los reclama, se pisan los mas viejos. */
+typedef struct {
+    uint64_t pid;           /* 0 = entrada libre (los PIDs arrancan en 1 y no se reusan) */
+    uint64_t parent_pid;
+    int retval;
+} ExitRecord;
+
+static ExitRecord exit_records[MAX_PROCESSES];
+static int next_exit_record = 0;
+
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
 static int str_len(const char *s){
@@ -52,6 +64,31 @@ static void process_release_fds(PCB *p){
     p->fd[1] = -1;
 }
 
+/* Entrega el codigo de salida de p a su padre: si esta bloqueado en waitpid lo
+   despierta con el valor; si no, lo guarda para un waitpid posterior. */
+static void process_report_exit(PCB *p, int retval){
+    PCB *parent = process_get(p->parent_pid);
+    if(parent == NULL){
+        return;
+    }
+
+    if(parent->state == PROCESS_BLOCKED && parent->waiting_for == p->pid){
+        /* Escribir el retval directamente en el RAX guardado del padre.
+           parent->rsp apunta al slot R15; el slot RAX esta 14 qwords mas arriba. */
+        parent->rsp[14] = (uint64_t)(int64_t)retval;
+        parent->waiting_for = 0;
+        parent->state = PROCESS_READY;
+        parent->wait_ticks = 0;   /* estaba en waitpid: no cuenta como espera de CPU */
+        return;
+    }
+
+    ExitRecord *r = &exit_records[next_exit_record];
+    r->pid = p->pid;
+    r->parent_pid = p->parent_pid;
+    r->retval = retval;
+    next_exit_record = (next_exit_record + 1) % MAX_PROCESSES;
+}
+
 // ─── stack frame inicial ──────────────────────────────────────────────────────
 //
 // Layout del stack tras una interrupcion en long mode. La CPU pushea SIEMPRE
@@ -77,18 +114,19 @@ static void process_release_fds(PCB *p){
 */
 static void process_trampoline(int argc, char **argv){
     PCB* cur = process_current();
+    int64_t retval = 0;
     if(cur != NULL && cur->entry != NULL){
-        cur->entry(argc, argv);
+        retval = cur->entry(argc, argv);
     }
 
-    /* Si el entry retorna, salir via syscall para forzar cambio de contexto. */
+    /* Si el entry retorna, salir via syscall (sys_exit = 20) con su valor de
+       retorno, para forzar el cambio de contexto. */
+    uint64_t syscall_id = 20;
     __asm__ __volatile__(
-        "movq $20, %%rax\n"
-        "movq $0, %%rdi\n"
         "int $0x80\n"
-        :
-        :
-        : "rax", "rdi"
+        : "+a"(syscall_id)
+        : "D"(retval)
+        : "memory"
     );
 
     while(1){
@@ -96,7 +134,7 @@ static void process_trampoline(int argc, char **argv){
     }
 }
 
-static uint64_t* build_initial_stack(void *stack_top, ProcessEntry entry, int argc, char **argv){
+static uint64_t* build_initial_stack(void *stack_top, int argc, char **argv){
     uint64_t* sp = (uint64_t *)stack_top;
 
     /* Hardware frame. En long mode (IA-32e), iretq SIEMPRE pop-ea las 5 qwords
@@ -105,7 +143,7 @@ static uint64_t* build_initial_stack(void *stack_top, ProcessEntry entry, int ar
     *(--sp) = (uint64_t)stack_top; /* RSP: tope del stack del proceso */
     *(--sp) = 0x202;               /* RFLAGS: Interrupt Flag = 1 */
     *(--sp) = 0x08;                /* CS: segmento de codigo del kernel */
-    *(--sp) = (uint64_t)entry;     /* RIP: punto de entrada */
+    *(--sp) = (uint64_t)process_trampoline; /* RIP: llama al entry del PCB */
     
 
     /* Registros General Purpose en orden de pushState */
@@ -133,6 +171,8 @@ static uint64_t* build_initial_stack(void *stack_top, ProcessEntry entry, int ar
 /* Inicializa la tabla de procesos. */
 void process_init(void){
     memset(process_table, 0, sizeof(process_table));
+    memset(exit_records, 0, sizeof(exit_records));
+    next_exit_record = 0;
     next_pid = 0;
     current_process = NULL;
 }
@@ -246,15 +286,16 @@ int process_create(const char *name, ProcessEntry entry, int argc, char **argv, 
 
     /* Construir frame inicial. */ 
     void* stack_top = (void*)((uint8_t *)p->stack_base + STACK_SIZE);
-    p->rsp = build_initial_stack(stack_top, process_trampoline, argc, (char **)argv_copy);
+    p->rsp = build_initial_stack(stack_top, argc, (char **)argv_copy);
 
     /* Rellenar PCB */ 
     p->pid = ++next_pid;
     p->priority = DEFAULT_PRIORITY;
     p->remaining_quanta = DEFAULT_PRIORITY;
     p->wait_ticks = 0;
-    p->state = (fg & 2) ? PROCESS_BLOCKED : PROCESS_READY;
-    p->foreground = fg;     /* flag para indicar si el proceso es de primer plano. */
+    p->paused = (fg & 2) ? 1 : 0;
+    p->state = p->paused ? PROCESS_BLOCKED : PROCESS_READY;
+    p->foreground = fg & 1; /* bit 0: primer plano; bit 1 (arriba): arranca pausado. */
     p->fd[0] = FD_STDIN;
     p->fd[1] = FD_STDOUT;
     fd_incref((uint64_t)p->fd[0]);
@@ -295,16 +336,8 @@ void process_exit(int retval){
     kbd_clear_waiting(current_process);
     process_release_fds(current_process);
 
-    /* Despertar al padre si esta bloqueado en waitpid esperando este proceso. */
-    PCB* parent = process_get(current_process->parent_pid);
-    if(parent != NULL && parent->state == PROCESS_BLOCKED && parent->waiting_for == current_process->pid){
-        /* Escribir el retval directamente en el RAX guardado del padre.
-           parent->rsp apunta al slot R15; el slot RAX esta 14 qwords mas arriba. */
-        parent->rsp[14] = (uint64_t)(int64_t)retval;
-        parent->waiting_for = 0;
-        parent->state = PROCESS_READY;
-        parent->wait_ticks = 0;   /* estaba en waitpid: no cuenta como espera de CPU */
-    }
+    /* Avisar al padre (o guardar el valor si todavia no llamo a waitpid). */
+    process_report_exit(current_process, retval);
 
     /* Marcar ZOMBIE y ceder la CPU. NO liberamos stack_base/argv aca: el proceso
        todavia se ejecuta sobre su propio kernel stack. El scheduler los libera en su
@@ -315,10 +348,42 @@ void process_exit(int retval){
     force_switch = 1;   /* Ceder CPU en el proximo retorno de syscall. */
 }
 
-void process_kill(uint64_t pid){
+/* Continua tras una excepcion: devuelve el RSP con el que debe seguir la CPU.
+   Un proceso lanzado por otro termina con -1; uno creado por el kernel al bootear
+   (la shell principal) no tiene a quien volver, asi que se reinicia. Siempre sobre
+   su propio stack, para que dos procesos nunca compartan uno. */
+uint64_t* process_recover(uint64_t* rsp){
+    PCB* p = current_process;
+
+    if(p == NULL){
+        /* Excepcion antes de arrancar el primer proceso: no hay a donde seguir. */
+        while(1){
+            haltcpu();
+        }
+    }
+
+    if(p->parent_pid == 0){
+        /* El frame nuevo va en el tope del stack: no pisa los frames en uso, que
+           estan mas abajo del frame de la excepcion. */
+        void* stack_top = (void*)((uint8_t *)p->stack_base + STACK_SIZE);
+        return build_initial_stack(stack_top, p->argc, p->argv);
+    }
+
+    process_exit(-1);
+    force_switch = 0;
+    return scheduler_yield_impl(rsp);
+}
+
+/* Mata un proceso. Retorna 0 si lo mato, -1 si no existe o es el idle. */
+int process_kill(uint64_t pid){
     PCB* p = process_get(pid);
     if(p == NULL || p->state == PROCESS_FREE || p->state == PROCESS_ZOMBIE){
-        return;
+        return -1;
+    }
+
+    /* El scheduler necesita al idle cuando no hay nadie READY: no se puede matar. */
+    if(scheduler_is_idle(p)){
+        return -1;
     }
 
     p->retval = -1;
@@ -330,16 +395,8 @@ void process_kill(uint64_t pid){
     pipe_cleanup_for_process(pid);
     kbd_clear_waiting(p);
 
-    /* Despertar padre si estaba esperando este proceso. */
-    PCB *parent = process_get(p->parent_pid);
-    if(parent != NULL && parent->state == PROCESS_BLOCKED && parent->waiting_for == pid){
-        /* Escribir el retval directamente en el RAX guardado del padre.
-        ** El valor -1 indica que el proceso fue matado. */
-        parent->rsp[14] = (uint64_t)(int64_t)(-1);
-        parent->waiting_for = 0;
-        parent->state = PROCESS_READY;
-        parent->wait_ticks = 0;   /* estaba en waitpid: no cuenta como espera de CPU */
-    }
+    /* Avisar al padre: el valor -1 indica que el proceso fue matado. */
+    process_report_exit(p, -1);
 
     if(p == current_process){
         /* Se quiere matar el mismo. */
@@ -366,6 +423,8 @@ void process_kill(uint64_t pid){
         p->state = PROCESS_FREE;
         p->pid = 0;
     }
+
+    return 0;
 }
 
 /* Bloquea el proceso especificado.
@@ -397,6 +456,7 @@ void process_unblock(uint64_t pid){
     }
 
     p->state = PROCESS_READY;
+    p->paused = 0;
     p->wait_ticks = 0;   /* el tiempo bloqueado no cuenta como espera de CPU */
 
     /* Soft boost: si el proceso desbloqueado tiene más prioridad que el
@@ -407,12 +467,13 @@ void process_unblock(uint64_t pid){
     }
 }
 
-/* Cambia la prioridad del proceso con el PID especificado. */
-void process_nice(uint64_t pid, uint8_t new_priority){
+/* Cambia la prioridad del proceso con el PID especificado.
+   Retorna 0 si la cambio, -1 si el proceso no existe. */
+int process_nice(uint64_t pid, uint8_t new_priority){
     PCB* p = process_get(pid);
 
     if(p == NULL){
-        return;
+        return -1;
     }
     
     if(new_priority < MIN_PRIORITY){
@@ -438,12 +499,22 @@ void process_nice(uint64_t pid, uint8_t new_priority){
         scheduler_remove(p);
         scheduler_add(p);
     }
+
+    return 0;
 }
 
 /* Espera a que un proceso hijo termine. */
 int process_waitpid(uint64_t pid){
     PCB* child = process_get(pid);
     if(child == NULL){
+        /* Ya termino: reclamar su codigo de salida si era hijo del que espera. */
+        for(int i = 0; pid != 0 && current_process != NULL && i < MAX_PROCESSES; i++){
+            ExitRecord *r = &exit_records[i];
+            if(r->pid == pid && r->parent_pid == current_process->pid){
+                r->pid = 0;
+                return r->retval;
+            }
+        }
         return -1;
     }
 
@@ -477,7 +548,7 @@ int process_waitpid(uint64_t pid){
     }
 
     force_switch = 1;
-    // El retval real sera escrito por process_exit en rsp[14].
+    // El retval real lo escribe process_report_exit en rsp[14].
     return 0;
 }
 

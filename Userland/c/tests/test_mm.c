@@ -21,17 +21,17 @@ static int64_t test_mm_internal(uint64_t argc, char *argv[]){
     uint32_t i;
 
     if(argc != 1){
-        shellPrintString("uso: test_mm <max_memory>\n");
+        shellPrintError("uso: test_mm <max_memory>\n");
         return -1;
     }
 
     if(!is_valid_uint(argv[0])){
-        shellPrintString("test_mm: max_memory debe ser un numero positivo\n");
+        shellPrintError("test_mm: max_memory debe ser un numero positivo\n");
         return -1;
     }
 
     if((max_memory = (uint64_t)satoi(argv[0])) == 0){
-        shellPrintString("test_mm: max_memory debe ser mayor a 0\n");
+        shellPrintError("test_mm: max_memory debe ser mayor a 0\n");
         return -1;
     }
 
@@ -76,19 +76,6 @@ static int64_t test_mm_internal(uint64_t argc, char *argv[]){
             }
         }
     }
-}
-
-/* Wrapper de shell: test_mm <max_memory> */
-void test_mm_cmd(void){
-    const char *args = cmd_args();
-
-    if(!args){
-        shellPrintString("uso: test_mm <max_memory>\n");
-        return;
-    }
-
-    char *argv[1] = {(char *)args};
-    test_mm_internal(1, argv);
 }
 
 /* Entry point para ser spawneado como proceso hijo, o sea no built-in. */

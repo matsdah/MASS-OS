@@ -4,23 +4,26 @@
 
 int64_t nice_cmd(int argc, char *argv[]){
     if(argc != 2){
-        shellPrintString("uso: nice <pid> <prioridad>\n");
+        shellPrintError("uso: nice <pid> <prioridad>\n");
         return -1;
     }
 
     int64_t pid = satoi(argv[0]);
     int64_t prio = satoi(argv[1]);
 
-    if(pid < 0){
-        shellPrintString("PID invalido\n");
+    if(!is_valid_uint(argv[0])){
+        shellPrintError("PID invalido\n");
         return -1;
     }
     if(prio < 1 || prio > 5){
-        shellPrintString("Prioridad fuera de rango (1-5)\n");
+        shellPrintError("Prioridad fuera de rango (1-5)\n");
         return -1;
     }
 
-    sys_nice((uint64_t)pid, (uint64_t)prio);
+    if(sys_nice((uint64_t)pid, (uint64_t)prio) < 0){
+        shellPrintError("No existe un proceso con ese PID\n");
+        return -1;
+    }
 
     shellPrintString("Prioridad de ");
     char buf[16];
